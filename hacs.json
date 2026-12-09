@@ -1,4 +1,6 @@
 {
   "name": "Public Transport Departures",
-  "country": "DE"
+  "country": "DE",
+  "filename": "ha_departures.zip",
+  "zip_release": true
 }
