@@ -1,6 +1,7 @@
 {
   "name": "Public Transport Departures",
   "country": "DE",
+  "homeassistant": "2026.6.0",
   "filename": "ha_departures.zip",
   "zip_release": true
 }

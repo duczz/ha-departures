@@ -7,7 +7,7 @@ DOMAIN: Final = "ha_departures"
 VERSION: Final = "4.0.1"
 
 # Github URLs
-GITHUB_REPO_URL: Final = "https://github.com/alex-jung/ha-departures"
+GITHUB_REPO_URL: Final = "https://github.com/duczz/ha-departures"
 GITHUB_ISSUE_URL: Final = f"{GITHUB_REPO_URL}/issues"
 
 # Motis API constants

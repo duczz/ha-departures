@@ -1,9 +1,9 @@
 {
     "domain": "ha_departures",
     "name": "Public Transport Departures",
-    "codeowners": ["@alex-jung"],
+    "codeowners": ["@duczz"],
     "config_flow": true,
-    "documentation": "https://github.com/alex-jung/ha-departures",
+    "documentation": "https://github.com/duczz/ha-departures",
     "integration_type": "hub",
     "iot_class": "cloud_polling",
     "issue_tracker": "https://github.com/duczz/ha-departures/issues",
