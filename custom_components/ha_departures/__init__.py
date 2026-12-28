@@ -13,10 +13,19 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.core_config import Config
 from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 
-from .const import CONF_LINES, DOMAIN, ISSUE_LINE_RENAMED, STARTUP_MESSAGE
+from .api.data_classes import Line
+from .const import (
+    CONF_AVAILABLE_LINES,
+    CONF_LINES,
+    DOMAIN,
+    ISSUE_LINE_RENAMED,
+    STARTUP_MESSAGE,
+)
 from .coordinator import DeparturesDataUpdateCoordinator, renamed_issue_id
+from .helper import legacy_line_unique_id, line_unique_id
 
 _LOGGER: logging.Logger = logging.getLogger(__name__)
 
@@ -35,6 +44,63 @@ class RuntimeData:
 async def async_setup(hass: HomeAssistant, config: Config):
     """Set up this integration using YAML is not supported."""
     return True
+
+
+async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Migrate an old config entry."""
+    if entry.version != 2:
+        _LOGGER.error(
+            "Hub '%s' was created by a version before 3.0 and can not be migrated. "
+            "Please delete it and add it again",
+            entry.title,
+        )
+        return False
+
+    if entry.minor_version < 1:
+        _migrate_unique_ids(hass, entry)
+
+        hass.config_entries.async_update_entry(
+            entry,
+            data={k: v for k, v in entry.data.items() if k != CONF_AVAILABLE_LINES},
+            minor_version=1,
+        )
+
+    return True
+
+
+@callback
+def _migrate_unique_ids(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Remove the hub name and the destination from the unique IDs of the sensors.
+
+    Only the sensors in use are migrated. Sensors orphaned by an earlier change
+    of the name or the destination would get the same unique ID, they stay as
+    they are.
+    """
+    registry = er.async_get(hass)
+
+    for line in map(Line.from_dict, entry.options.get(CONF_LINES, [])):
+        old_id = legacy_line_unique_id(
+            entry.title, line.route_id, line.direction_id, line.head_sign
+        )
+        new_id = line_unique_id(entry.entry_id, line.route_id, line.direction_id)
+
+        for suffix in ("", "-expected", "-delay"):
+            entity_id = registry.async_get_entity_id(
+                Platform.SENSOR, DOMAIN, f"{old_id}{suffix}"
+            )
+
+            # Hubs with a similar name could share a unique ID, the sensor then
+            # belongs to the other hub
+            if (
+                entity_id is None
+                or registry.async_get(entity_id).config_entry_id != entry.entry_id
+                or registry.async_get_entity_id(
+                    Platform.SENSOR, DOMAIN, f"{new_id}{suffix}"
+                )
+            ):
+                continue
+
+            registry.async_update_entity(entity_id, new_unique_id=f"{new_id}{suffix}")
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):

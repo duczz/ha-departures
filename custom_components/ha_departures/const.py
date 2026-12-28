@@ -36,9 +36,11 @@ CONF_ENDPOINT: Final = "endpoint"
 CONF_LINES: Final = "lines"
 # Route ID the user confirmed as the new one of a configured line (see repairs.py)
 CONF_API_ROUTE_ID: Final = "api_route_id"
+# Only in old config entries, removed by the migration (see __init__.py)
 CONF_AVAILABLE_LINES: Final = "available_lines"
 CONF_HUB_NAME: Final = "hub_name"
 CONF_ERROR_NO_STOP_FOUND: Final = "no_stop_found"
+CONF_ERROR_NO_LINES_FOUND: Final = "no_lines_found"
 CONF_ERROR_NO_LINE_SELECTED: Final = "no_line_selected"
 CONF_ERROR_NO_CHANGES_OPTIONS: Final = "no_changes_configured"
 CONF_ERROR_INVALID_RESPONSE: Final = "invalid_api_response"

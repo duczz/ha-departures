@@ -37,6 +37,7 @@
           "no_stop_found": "No stops found.",
           "invalid_api_response": "Received invalid response from server.",
           "connection_failed": "Connection to server failed. Please try again later.",
+          "no_lines_found": "No lines found for this stop at the moment.",
           "no_line_selected": "Please select at least one route."
       },
       "abort": {
@@ -53,6 +54,11 @@
                   "lines": "Select routes to monitor"
               }
           }
+      },
+      "error": {
+          "invalid_api_response": "Received invalid response from server.",
+          "connection_failed": "Connection to server failed. Please try again later.",
+          "no_line_selected": "Please select at least one route."
       },
       "abort": {
           "no_changes_configured": "No changes configured"

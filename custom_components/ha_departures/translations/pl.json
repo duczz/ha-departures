@@ -37,6 +37,7 @@
       "no_stop_found": "Nie znaleziono przystanków.",
       "invalid_api_response": "Otrzymano nieprawidłową odpowiedź od serwera.",
       "connection_failed": "Połączenie z serwerem nie powiodło się. Proszę spróbować ponownie później.",
+      "no_lines_found": "Obecnie nie znaleziono żadnych linii dla tego przystanku.",
       "no_line_selected": "Proszę wybrać przynajmniej jedną linię."
     },
     "abort": {
@@ -53,6 +54,11 @@
           "lines": "Wybierz linie do monitorowania"
         }
       }
+    },
+    "error": {
+      "invalid_api_response": "Otrzymano nieprawidłową odpowiedź od serwera.",
+      "connection_failed": "Połączenie z serwerem nie powiodło się. Proszę spróbować ponownie później.",
+      "no_line_selected": "Proszę wybrać przynajmniej jedną linię."
     },
     "abort": {
       "no_changes_configured": "Nie skonfigurowano żadnych zmian"

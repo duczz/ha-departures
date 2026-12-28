@@ -229,8 +229,8 @@ async def test_times_contain_delay(hass, coordinator):
 
 
 async def test_unique_ids_are_stable(hass, coordinator):
-    """Die unique_id des bestehenden Sensors bleibt unverändert."""
-    base = "hub-route-1-0-hauptbahnhof"
+    """Die unique_id enthält weder den Hubnamen noch das Ziel."""
+    base = f"{coordinator.config_entry.entry_id}-route-1-0"
 
     assert DeparturesSensor(hass, coordinator, LINE).unique_id == base
     assert DeparturesExpectedSensor(coordinator, LINE).unique_id == f"{base}-expected"
@@ -289,7 +289,7 @@ async def test_setup_creates_grouped_sensors(
     assert device.name == "Hub"
     assert {e.device_id for e in entities} == {device.id}
 
-    main = hass.states.get(by_suffix["hauptbahnhof"].entity_id)
+    main = hass.states.get(by_suffix["0"].entity_id)
     expected = hass.states.get(by_suffix["expected"].entity_id)
     delay = hass.states.get(by_suffix["delay"].entity_id)
 

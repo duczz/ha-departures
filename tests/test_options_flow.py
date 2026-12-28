@@ -14,7 +14,7 @@ from custom_components.ha_departures.config_flow import (
     _line_label,
     _preselect_lines,
 )
-from custom_components.ha_departures.const import CONF_AVAILABLE_LINES, CONF_LINES
+from custom_components.ha_departures.const import CONF_LINES
 
 RAIL = TransportMode.REGIONAL_RAIL
 BUS = TransportMode.BUS
@@ -57,20 +57,22 @@ def test_extract_lines_keeps_route_type():
 
 
 def test_exact_line_is_preselected():
-    """A line whose route ID is offered as stored is preselected as before."""
-    defaults, keep = _preselect_lines([API_RE3], [API_RE3])
+    """A line whose route ID is offered as stored is preselected and kept."""
+    stored = _line(API_RE3.route_id)
+    stored.head_sign = "Ingolstadt"
+    defaults, keep = _preselect_lines([stored], [API_RE3])
 
     assert defaults == ["de-DELFI_de:beg:RE3:_106---0"]
-    assert keep == {}
+    assert keep["de-DELFI_de:beg:RE3:_106---0"] is stored
 
 
-def test_prefixless_line_migrates_as_before():
-    """Old IDs without feed prefix still migrate to the offered ID."""
+def test_prefixless_line_is_preselected_and_kept():
+    """Old IDs without feed prefix are found, the stored line is kept."""
     stored = _line("de:beg:RE3:_106")
     defaults, keep = _preselect_lines([stored], [API_RE3])
 
     assert defaults == ["de-DELFI_de:beg:RE3:_106---0"]
-    assert keep == {}
+    assert keep == {"de-DELFI_de:beg:RE3:_106---0": stored}
 
 
 def test_changed_route_type_is_preselected_and_kept():
@@ -137,14 +139,14 @@ def test_changed_route_type_needs_reported_route_type():
 
 
 def test_prefixless_line_wins_over_changed_line():
-    """A prefixless stored line keeps its migration, the changed duplicate is not added."""
+    """A prefixless stored line is found, the changed duplicate is not added."""
     prefixless = _line("de:beg:RE3:_106")
 
     for selected in ([STORED_RE3, prefixless], [prefixless, STORED_RE3]):
         defaults, keep = _preselect_lines(selected, [API_RE3])
 
         assert defaults == ["de-DELFI_de:beg:RE3:_106---0"]
-        assert keep == {}
+        assert keep == {"de-DELFI_de:beg:RE3:_106---0": prefixless}
 
 
 def test_changed_line_does_not_take_a_configured_line():
@@ -153,13 +155,13 @@ def test_changed_line_does_not_take_a_configured_line():
     defaults, keep = _preselect_lines([STORED_RE3, configured_106], [API_RE3])
 
     assert defaults == ["de-DELFI_de:beg:RE3:_106---0"]
-    assert keep == {}
+    assert keep == {"de-DELFI_de:beg:RE3:_106---0": configured_106}
 
 
 def _flow(selected, available):
     entry = Mock(
         options={CONF_LINES: [x.to_dict() for x in selected]},
-        data={CONF_AVAILABLE_LINES: [x.to_dict() for x in available]},
+        data={},
     )
     flow = DeparturesOptionsFlowHandler(entry)
     flow.flow_id = "flow"
@@ -218,9 +220,7 @@ async def test_open_and_save_keeps_changed_line(monkeypatch):
     )
     flow = _flow([STORED_RE3], [STORED_RE3])
     flow.hass = Mock()
-    flow.hass.config_entries.async_get_known_entry.return_value = Mock(
-        data={CONF_AVAILABLE_LINES: [STORED_RE3.to_dict()]}
-    )
+    flow.hass.config_entries.async_get_known_entry.return_value = Mock(data={})
 
     form = await flow.async_step_init()
     defaults = next(
@@ -237,7 +237,7 @@ def test_same_line_stored_twice_is_preselected_once():
     defaults, keep = _preselect_lines([_line("de:beg:RE3:_106"), API_RE3], [API_RE3])
 
     assert defaults == ["de-DELFI_de:beg:RE3:_106---0"]
-    assert keep == {}
+    assert keep == {"de-DELFI_de:beg:RE3:_106---0": API_RE3}
 
 
 @pytest.mark.parametrize(
@@ -286,9 +286,7 @@ async def test_options_show_vehicle_symbol(monkeypatch):
     )
     flow = _flow([API_RE3], [API_RE3])
     flow.hass = Mock()
-    flow.hass.config_entries.async_get_known_entry.return_value = Mock(
-        data={CONF_AVAILABLE_LINES: [API_RE3.to_dict()]}
-    )
+    flow.hass.config_entries.async_get_known_entry.return_value = Mock(data={})
 
     form = await flow.async_step_init()
     selector = next(iter(form["data_schema"].schema.values()))
@@ -300,17 +298,11 @@ async def test_options_show_vehicle_symbol(monkeypatch):
     }
 
 
-async def test_setup_shows_vehicle_symbol(monkeypatch):
+async def test_setup_shows_vehicle_symbol():
     """Adding a hub shows the kind of vehicle in front of the line, too."""
     bus = _line("de-DELFI_2230866_3", name="RE3", mode=BUS, route_type=3)
-
-    async def fetch(*_args, **_kwargs):
-        return [API_RE3, bus]
-
-    monkeypatch.setattr(
-        "custom_components.ha_departures.config_flow._fetch_lines", fetch
-    )
     flow = DeparturesFlowHandler()
+    flow._lines = [API_RE3, bus]
     flow.flow_id = "flow"
     flow.handler = "ha_departures"
 
@@ -341,9 +333,7 @@ async def _open_options(monkeypatch, selected, available):
     monkeypatch.setattr(f"{module}.async_get_translations", translations)
     flow = _flow(selected, [])
     flow.hass = Mock()
-    flow.hass.config_entries.async_get_known_entry.return_value = Mock(
-        data={CONF_AVAILABLE_LINES: []}
-    )
+    flow.hass.config_entries.async_get_known_entry.return_value = Mock(data={})
     form = await flow.async_step_init()
     [(key, selector)] = form["data_schema"].schema.items()
     return flow, key.default(), selector.config["options"]
@@ -415,6 +405,7 @@ async def test_fetch_lines_uses_next_feed_year_if_stop_is_gone(monkeypatch):
                         "directionId": "0",
                         "mode": "BUS",
                         "routeShortName": "500",
+                        "place": {"stopId": "at-X-2099_at:1:1"},
                     }
                 ]
             }

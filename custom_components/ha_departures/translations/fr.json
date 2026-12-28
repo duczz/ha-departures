@@ -37,6 +37,7 @@
       "no_stop_found": "Aucun arrêt trouvé.",
       "invalid_api_response": "Réponse invalide reçue du serveur.",
       "connection_failed": "La connexion au serveur a échoué. Veuillez réessayer plus tard.",
+      "no_lines_found": "Aucune ligne trouvée pour cet arrêt pour le moment.",
       "no_line_selected": "Veuillez sélectionner au moins une ligne."
     },
     "abort": {
@@ -53,6 +54,11 @@
           "lines": "Sélectionner des lignes à surveiller"
         }
       }
+    },
+    "error": {
+      "invalid_api_response": "Réponse invalide reçue du serveur.",
+      "connection_failed": "La connexion au serveur a échoué. Veuillez réessayer plus tard.",
+      "no_line_selected": "Veuillez sélectionner au moins une ligne."
     },
     "abort": {
       "no_changes_configured": "Aucune modification configurée"

@@ -6,8 +6,26 @@ import re
 from datetime import datetime
 
 from homeassistant.util import dt as dt_util
+from slugify import slugify
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def line_unique_id(entry_id: str, route_id: str, direction_id: str) -> str:
+    """Return the unique ID all sensors of a line are based on.
+
+    It only contains what never changes for a configured line. The name of the
+    hub and the destination do: the user can rename the hub, and the API reports
+    the destination of the next trip.
+    """
+    return f"{entry_id}-{route_id}-{direction_id}"
+
+
+def legacy_line_unique_id(
+    hub_name: str, route_id: str, direction_id: str, head_sign: str
+) -> str:
+    """Return the unique ID a line had up to config entry version 2.0."""
+    return f"{slugify(hub_name)}-{route_id}-{direction_id}-{slugify(head_sign)}"
 
 
 def str_to_datetime(date: str) -> datetime | None:

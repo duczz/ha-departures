@@ -19,7 +19,6 @@ from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
-from slugify import slugify
 
 from .api.data_classes import Departure, Line, TransportMode
 from .const import (
@@ -45,7 +44,7 @@ from .const import (
     SENSOR_REFRESH_INTERVAL,
 )
 from .coordinator import DeparturesDataUpdateCoordinator
-from .helper import changed_route_id_matches, route_id_matches
+from .helper import changed_route_id_matches, line_unique_id, route_id_matches
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -99,7 +98,9 @@ class DeparturesLineEntity(
         self._line_name = (
             f"{coordinator.hub_name}-{self._route_name}-{self._destination}"
         )
-        self._line_key = f"{slugify(coordinator.hub_name)}-{self._route_id}-{self._direction_id}-{slugify(self._destination)}"
+        self._line_key = line_unique_id(
+            coordinator.config_entry.entry_id, self._route_id, self._direction_id
+        )
 
         self._attr_device_info = _hub_device_info(coordinator)
 

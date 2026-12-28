@@ -37,6 +37,7 @@
           "no_stop_found": "Keine Haltestellen gefunden.",
           "invalid_api_response": "Ungültige Antwort vom Server erhalten.",
           "connection_failed": "Verbindung zum Server fehlgeschlagen. Bitte versuchen Sie es später erneut.",
+          "no_lines_found": "Für diese Haltestelle wurden derzeit keine Linien gefunden.",
           "no_line_selected": "Bitte wählen Sie mindestens eine Linie aus."
       },
       "abort": {
@@ -53,6 +54,11 @@
                   "lines": "Linien auswählen"
               }
           }
+      },
+      "error": {
+          "invalid_api_response": "Ungültige Antwort vom Server erhalten.",
+          "connection_failed": "Verbindung zum Server fehlgeschlagen. Bitte versuchen Sie es später erneut.",
+          "no_line_selected": "Bitte wählen Sie mindestens eine Linie aus."
       },
       "abort": {
           "no_changes_configured": "Keine Änderungen konfiguriert"

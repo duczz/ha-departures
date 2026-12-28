@@ -1,6 +1,7 @@
 """Adds config flow for Public Transport Departures."""
 
 import logging
+from dataclasses import replace
 from typing import Any
 
 import homeassistant.helpers.config_validation as cv
@@ -22,11 +23,11 @@ from homeassistant.util import dt as dt_util
 from .api.data_classes import ApiCommand, Line, Stop, TransportMode
 from .api.motis_api import MotisApi
 from .const import (
-    CONF_AVAILABLE_LINES,
     CONF_ERROR_CONNECTION_FAILED,
     CONF_ERROR_INVALID_RESPONSE,
     CONF_ERROR_NO_CHANGES_OPTIONS,
     CONF_ERROR_NO_LINE_SELECTED,
+    CONF_ERROR_NO_LINES_FOUND,
     CONF_ERROR_NO_STOP_FOUND,
     CONF_HUB_NAME,
     CONF_LINES,
@@ -42,6 +43,7 @@ from .helper import (
     bounding_box,
     changed_route_id_matches,
     feed_year_variants,
+    stop_id_matches,
     unique_stop_ids,
     vehicle_class,
 )
@@ -89,18 +91,6 @@ def _extract_lines_from_stop_times(
         lines.append(line)
 
     return list(set(lines)) if unique else lines
-
-
-def _sorted_lines(lines: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Return lines in a stable order, so lists can be compared by content."""
-    return sorted(
-        lines,
-        key=lambda x: (
-            str(x.get("route_id")),
-            str(x.get("direction_id")),
-            str(x.get("head_sign")),
-        ),
-    )
 
 
 # Symbol per vehicle class (from the GTFS route type, see helper.vehicle_class)
@@ -177,12 +167,13 @@ def _preselect_lines(
 ) -> tuple[list[str], dict[str, Line]]:
     """Find the selector values of the configured lines.
 
-    Returns the values to preselect and, for lines whose route ID changed
-    (see helper.changed_route_id_matches), the configured line per value. Saving keeps
-    the configured line for those, so the sensor keeps its unique ID. A line
-    found by its exact or prefixless route ID always wins over a changed one,
-    a changed route ID is only used for a value no other configured line has,
-    and the preselected values contain no duplicates.
+    Returns the values to preselect and the configured line per value. Saving
+    keeps the configured line, so the sensor keeps its unique ID and its name,
+    even if the API reports another route ID or destination now. A line found by
+    its exact or prefixless route ID always wins over a changed one (see
+    helper.changed_route_id_matches), a changed route ID is only used for a value
+    no other configured line has, and the preselected values contain no
+    duplicates.
     """
     available_values = {_line_value(line) for line in available}
     found: dict[int, str] = {}
@@ -192,10 +183,11 @@ def _preselect_lines(
         value = _line_value(old_line)
         if value in available_values:
             found[index] = value
+            keep[value] = old_line
             continue
 
-        # Try suffix match to migrate old route ID format (e.g. missing de-DELFI_ prefix)
-        migrated = next(
+        # Suffix match for the old route ID format (e.g. missing de-DELFI_ prefix)
+        prefixless = next(
             (
                 _line_value(line)
                 for line in available
@@ -204,8 +196,9 @@ def _preselect_lines(
             ),
             None,
         )
-        if migrated:
-            found[index] = migrated
+        if prefixless:
+            found[index] = prefixless
+            keep.setdefault(prefixless, old_line)
 
     for index, old_line in enumerate(selected):
         if index in found:
@@ -267,12 +260,18 @@ async def _no_departures_text(hass: HomeAssistant) -> str:
 async def _fetch_lines(
     stop_ids: list[str | Stop], unique: bool = True, label: str = ""
 ) -> list[Line]:
-    """Fetch lines for given stop ids.
+    """Fetch the lines that depart from the given stops.
+
+    The API also reports departures of other stops it considers equivalent. They
+    are left out like in the coordinator, their sensors would stay empty.
 
     :param label: Name of the hub/stop, only used to make log messages readable
+    :raises ValueError: If there are no lines because of a failed request. The
+        message is the key of the translated error.
     """
 
     lines: list[Line] = []
+    error: str | None = None
 
     api = MotisApi(base_url=REQUEST_API_URL)
 
@@ -297,7 +296,19 @@ async def _fetch_lines(
                 },
             )
 
-            lines.extend(_extract_lines_from_stop_times(stop_times, unique=unique))
+            own_stop_times = [
+                stop_time
+                for stop_time in stop_times.get("stopTimes", [])
+                if stop_id_matches(
+                    stop_time.get("place", {}).get("stopId", ""), configured_ids
+                )
+            ]
+
+            lines.extend(
+                _extract_lines_from_stop_times(
+                    {"stopTimes": own_stop_times}, unique=unique
+                )
+            )
         except StopNotFoundError:
             _LOGGER.warning(
                 "%s: the API does not know stop ID %s (HTTP 404), it is skipped",
@@ -305,11 +316,19 @@ async def _fetch_lines(
                 stop_id,
             )
         except ValueError as err:
+            error = (
+                CONF_ERROR_CONNECTION_FAILED
+                if str(err) == CONF_ERROR_CONNECTION_FAILED
+                else CONF_ERROR_INVALID_RESPONSE
+            )
             _LOGGER.error(
                 "Error fetching stop times for stop %s: %s, continuing with next stop if available",
                 stop_id,
                 err,
             )
+
+    if error and not lines:
+        raise ValueError(error)
 
     return list(set(lines)) if unique else lines
 
@@ -318,7 +337,7 @@ class DeparturesFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
     """Config flow for ha_departures."""
 
     VERSION = 2
-    MINOR_VERSION = 0
+    MINOR_VERSION = 1
 
     def __init__(self) -> None:
         """Initialize."""
@@ -434,8 +453,19 @@ class DeparturesFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                 }
             )
 
-            if not _errors:
-                return await self.async_step_lines()
+            try:
+                self._lines = await _fetch_lines(
+                    self._selected_stops,
+                    unique=True,
+                    label=f"Stop '{user_input[CONF_STOP_NAME]}'",
+                )
+            except ValueError as err:
+                _errors[CONF_STOP_NAME] = str(err)
+            else:
+                if self._lines:
+                    return await self.async_step_lines()
+
+                _errors[CONF_STOP_NAME] = CONF_ERROR_NO_LINES_FOUND
 
         stops = list({x.name for x in self._all_stops})
 
@@ -443,7 +473,10 @@ class DeparturesFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
             step_id="stop",
             data_schema=vol.Schema(
                 {
-                    vol.Required(CONF_STOP_NAME): SelectSelector(
+                    vol.Required(
+                        CONF_STOP_NAME,
+                        default=(user_input or {}).get(CONF_STOP_NAME, vol.UNDEFINED),
+                    ): SelectSelector(
                         SelectSelectorConfig(
                             options=stops,
                             multiple=False,
@@ -483,11 +516,6 @@ class DeparturesFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
             if not selected_lines:
                 _errors[CONF_LINES] = CONF_ERROR_NO_LINE_SELECTED
             else:
-                self._data.update(
-                    {
-                        CONF_AVAILABLE_LINES: [x.to_dict() for x in self._lines],
-                    }
-                )
                 self._options.update(
                     {
                         CONF_LINES: [x.to_dict() for x in selected_lines],
@@ -495,12 +523,6 @@ class DeparturesFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                 )
 
                 return await self.async_step_hubname()
-
-        self._lines = await _fetch_lines(
-            self._selected_stops,
-            unique=True,
-            label=f"Stop '{self._data.get(CONF_STOP_NAME, '')}'",
-        )
 
         line_list: list[SelectOptionDict] = [
             SelectOptionDict(
@@ -581,22 +603,26 @@ class DeparturesOptionsFlowHandler(config_entries.OptionsFlow):
         self._lines_selected: list[Line] = [
             Line.from_dict(x) for x in config_entry.options.get(CONF_LINES, [])
         ]
-        self._lines_available: list[Line] = [
-            Line.from_dict(x) for x in config_entry.data.get(CONF_AVAILABLE_LINES, [])
-        ]
+        self._lines_available: list[Line] = []
         self._lines_kept: dict[str, Line] = {}
+        self._line_options: list[SelectOptionDict] = []
+        self._line_defaults: list[str] = []
 
         _LOGGER.debug("Start configuration")
 
     async def async_step_init(self, user_input=None):
-        """Handle a flow initialized by the user."""
+        """Handle the selection of the lines."""
+        _errors: dict[str, str] = {}
 
         _LOGGER.debug(' Start "step_init" '.center(60, "-"))
         _LOGGER.debug(">> user input: %s", user_input)
 
-        if user_input is not None:
-            lines_user_choose = user_input.get(CONF_LINES, [])
-
+        if user_input is None:
+            _errors = await self._load_lines()
+        elif not (lines_user_choose := user_input.get(CONF_LINES, [])):
+            # A hub without lines would only cause useless requests
+            _errors[CONF_LINES] = CONF_ERROR_NO_LINE_SELECTED
+        else:
             lines_new_state: list[Line] = []
 
             for user_option in lines_user_choose:
@@ -632,67 +658,16 @@ class DeparturesOptionsFlowHandler(config_entries.OptionsFlow):
                 },
             )
 
-        self._lines_available = await _fetch_lines(
-            self.config_entry.data.get(CONF_STOP_IDS, []),
-            unique=True,
-            label=(
-                f"Hub '{self.config_entry.title}' (stop "
-                f"'{self.config_entry.data.get(CONF_STOP_NAME, '?')}')"
-            ),
-        )
-
-        available_lines = [x.to_dict() for x in self._lines_available]
-
-        if _sorted_lines(available_lines) != _sorted_lines(
-            self.config_entry.data.get(CONF_AVAILABLE_LINES, [])
-        ):
-            _LOGGER.debug("Updating config entry data with (new) available lines")
-
-            self.hass.config_entries.async_update_entry(
-                self.config_entry,
-                data={
-                    **self.config_entry.data,
-                    CONF_AVAILABLE_LINES: available_lines,
-                },
-            )
-
-        options_list: list[SelectOptionDict] = [
-            SelectOptionDict(
-                label=_line_label(line),
-                value=f"{line.route_id}---{line.direction_id}",
-            )
-            for line in self._lines_available
-        ]
-
-        valid_defaults, self._lines_kept = _preselect_lines(
-            self._lines_selected, self._lines_available
-        )
-
-        # Keep configured lines without departures selected. Otherwise saving
-        # would remove them, and they could not be selected again until they run
-        if missing := _lines_without_departures(
-            self._lines_selected, valid_defaults, self._lines_kept
-        ):
-            hint = await _no_departures_text(self.hass)
-
-            for line in missing:
-                value = _line_value(line)
-                self._lines_kept[value] = line
-                valid_defaults.append(value)
-                options_list.append(
-                    SelectOptionDict(label=f"{_line_label(line)} ({hint})", value=value)
-                )
-
         return self.async_show_form(
             step_id="init",
             data_schema=vol.Schema(
                 {
                     vol.Required(
-                        "lines",
-                        default=valid_defaults,
+                        CONF_LINES,
+                        default=self._line_defaults,
                     ): SelectSelector(
                         SelectSelectorConfig(
-                            options=options_list,
+                            options=self._line_options,
                             multiple=True,
                             sort=True,
                             mode=SelectSelectorMode.DROPDOWN,
@@ -700,4 +675,58 @@ class DeparturesOptionsFlowHandler(config_entries.OptionsFlow):
                     )
                 }
             ),
+            errors=_errors,
         )
+
+    async def _load_lines(self) -> dict[str, str]:
+        """Load the lines of the stop, return the errors to show in the form.
+
+        The configured lines are always offered and preselected. Otherwise saving
+        would remove the ones the API does not report at the moment.
+        """
+        errors: dict[str, str] = {}
+
+        try:
+            self._lines_available = await _fetch_lines(
+                self.config_entry.data.get(CONF_STOP_IDS, []),
+                unique=True,
+                label=(
+                    f"Hub '{self.config_entry.title}' (stop "
+                    f"'{self.config_entry.data.get(CONF_STOP_NAME, '?')}')"
+                ),
+            )
+        except ValueError as err:
+            self._lines_available = []
+            errors["base"] = str(err)
+
+        self._line_defaults, self._lines_kept = _preselect_lines(
+            self._lines_selected, self._lines_available
+        )
+        self._line_options = []
+
+        for line in self._lines_available:
+            value = _line_value(line)
+
+            # Show a configured line with the destination its sensors have
+            if value in self._lines_kept:
+                line = replace(line, head_sign=self._lines_kept[value].head_sign)
+
+            self._line_options.append(
+                SelectOptionDict(label=_line_label(line), value=value)
+            )
+
+        if missing := _lines_without_departures(
+            self._lines_selected, self._line_defaults, self._lines_kept
+        ):
+            # After a failed request nothing is known about the departures
+            hint = "" if errors else f" ({await _no_departures_text(self.hass)})"
+
+            for line in missing:
+                value = _line_value(line)
+                self._lines_kept[value] = line
+                self._line_defaults.append(value)
+                self._line_options.append(
+                    SelectOptionDict(label=f"{_line_label(line)}{hint}", value=value)
+                )
+
+        return errors
