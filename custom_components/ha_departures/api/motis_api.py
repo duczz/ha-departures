@@ -2,6 +2,8 @@
 
 import asyncio
 import logging
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import Any
 
 from aiohttp import (
@@ -22,7 +24,28 @@ from .data_classes import ApiCommand
 
 logger = logging.getLogger(__name__)
 
-TRANSIENT_STATUS_CODES = {429, 500, 502, 503, 504}
+TRANSIENT_STATUS_CODES = {500, 502, 503, 504}
+
+
+def retry_after_seconds(error: ClientResponseError) -> float | None:
+    """Return the waiting time the API asks for, None if it does not.
+
+    The header "Retry-After" contains either seconds or a date.
+    """
+    value = (error.headers or {}).get("Retry-After", "").strip()
+
+    if value.isdecimal():
+        return float(value)
+
+    try:
+        until = parsedate_to_datetime(value)
+    except ValueError:
+        return None
+
+    if until.tzinfo is None:
+        until = until.replace(tzinfo=UTC)
+
+    return max((until - datetime.now(UTC)).total_seconds(), 0)
 
 
 class MotisApi:
@@ -74,6 +97,10 @@ class MotisApi:
     ) -> Any:
         """Get data from the Motis API.
 
+        Failed requests are not logged as warnings here, the caller knows how
+        serious they are. If the API limits the requests (HTTP 429) or names a
+        waiting time, there is no retry: the caller has to wait.
+
         :param command: Command to execute
         :type command: ApiCommand
         :param params: Parameters for the request
@@ -108,31 +135,46 @@ class MotisApi:
                         url, session, headers, _timeout, params
                     )
             except ClientResponseError as e:
-                if attempt < retry and e.status in TRANSIENT_STATUS_CODES:
-                    wait = 5 * (2 ** attempt)  # 5s, 10s, 20s
+                if (
+                    attempt < retry
+                    and e.status in TRANSIENT_STATUS_CODES
+                    and retry_after_seconds(e) is None
+                ):
+                    wait = 5 * (2**attempt)  # 5s, 10s, ...
                     logger.debug(
                         "Retrying request to '%s' in %ds (attempt %d of %d)",
-                        url, wait, attempt + 1, retry,
+                        url,
+                        wait,
+                        attempt + 1,
+                        retry,
                     )
                     await asyncio.sleep(wait)
                 else:
-                    # 404 means "unknown stop": the caller decides how serious that is
-                    logger.log(
-                        logging.DEBUG if e.status == 404 else logging.WARNING,
+                    logger.debug(
                         "Request to '%s' failed after %d attempt(s): %s",
-                        url, retry + 1, str(e),
+                        url,
+                        attempt + 1,
+                        str(e),
                     )
                     raise
             except (ClientError, ClientSSLError, TimeoutError) as e:
                 if attempt < retry:
-                    wait = 5 * (2 ** attempt)  # 5s, 10s, 20s
+                    wait = 5 * (2**attempt)  # 5s, 10s, ...
                     logger.debug(
                         "Retrying request to '%s' in %ds (attempt %d of %d)",
-                        url, wait, attempt + 1, retry,
+                        url,
+                        wait,
+                        attempt + 1,
+                        retry,
                     )
                     await asyncio.sleep(wait)
                 else:
-                    logger.warning("Request to '%s' failed after %d attempt(s): %s", url, retry + 1, str(e))
+                    logger.debug(
+                        "Request to '%s' failed after %d attempt(s): %s",
+                        url,
+                        retry + 1,
+                        str(e),
+                    )
                     raise
 
         return (

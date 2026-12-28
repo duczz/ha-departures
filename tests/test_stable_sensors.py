@@ -287,3 +287,23 @@ async def test_setup_without_lines_can_be_repeated(hass, api, response, error):
         form["flow_id"], {CONF_STOP_NAME: "Altstadt"}
     )
     assert form["step_id"] == "lines"
+
+
+# ---------------------------------------------------------------------------
+# Attributes
+# ---------------------------------------------------------------------------
+
+
+async def test_attribution_and_recorded_attributes(hass, api):
+    """The data sources are linked, the list of departures is not recorded."""
+    entry = _entry(hass, _line(LINE_A))
+    await _setup(hass, entry)
+
+    for entity_id, unique_id in _sensors(hass, entry).items():
+        if not unique_id.endswith("last-update"):
+            attribution = hass.states.get(entity_id).attributes["attribution"]
+            assert "https://transitous.org/sources/" in attribution
+
+    state = hass.states.get("sensor.hub_607_altstadt")
+    assert state.attributes["times"]
+    assert "times" in state.state_info["unrecorded_attributes"]

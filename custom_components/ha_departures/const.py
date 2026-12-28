@@ -12,15 +12,21 @@ GITHUB_ISSUE_URL: Final = f"{GITHUB_REPO_URL}/issues"
 
 # Motis API constants
 PROVIDER_URL: Final = "https://transitous.org/"
+PROVIDER_SOURCES_URL: Final = "https://transitous.org/sources/"
+# The usage policy of Transitous asks for a visible link to the data sources
+ATTRIBUTION: Final = f"Data provided by Transitous ({PROVIDER_SOURCES_URL})"
 REQUEST_API_URL: Final = "https://api.transitous.org/api"
 REQUEST_HEADER_JSON: Final = "application/json"
 REQUEST_TIMEOUT: Final = 10  # seconds
-REQUEST_RETRIES: Final = 3  # number of retries for failed requests
+REQUEST_RETRIES: Final = 1  # retries for failed requests, the next update follows soon
+RATE_LIMIT_PAUSE: Final = 180  # seconds to wait after HTTP 429 without Retry-After
+MAX_RETRY_AFTER: Final = 3600  # upper limit in seconds for Retry-After of the API
 REQUEST_TIMES_PER_LINE_COUNT: Final = 100  # number of departure times to fetch per line
 REQUEST_MAX_STOP_TIMES: Final = 1000  # upper limit of stop times per update, all pages
 REQUEST_EXTRA_PAGE_SIZE: Final = 250  # stop times per additional page
 REQUEST_WINDOW_MARGIN: Final = 25  # spare stop times on top of the measured window
 MISSING_LINES_RETRY_INTERVAL: Final = 1800  # seconds between deep searches
+FAILED_SEARCH_RETRY_INTERVAL: Final = 300  # the same after a failed deep search
 UPDATE_INTERVAL: Final = 60  # seconds
 STALE_DATA_TIMEOUT: Final = 300  # seconds of cached data use before unavailable
 SENSOR_REFRESH_INTERVAL: Final = 30  # seconds between re-evaluations of cache

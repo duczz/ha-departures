@@ -37,9 +37,11 @@ from .const import (
     ATTR_TRACK,
     ATTR_TRANSPORT_TYPE,
     ATTR_TRIP_ID,
+    ATTRIBUTION,
     CONF_LINES,
     DEPARTURES_PER_SENSOR_LIMIT,
     DOMAIN,
+    PROVIDER_SOURCES_URL,
     PROVIDER_URL,
     SENSOR_REFRESH_INTERVAL,
 )
@@ -77,6 +79,8 @@ class DeparturesLineEntity(
     CoordinatorEntity[DeparturesDataUpdateCoordinator], SensorEntity
 ):
     """Base class for all sensors of one line (route and direction) of a hub."""
+
+    _attr_attribution = ATTRIBUTION
 
     def __init__(
         self,
@@ -202,6 +206,8 @@ class DeparturesSensor(DeparturesLineEntity):
     """Next departures of a line, the state is the scheduled departure."""
 
     _attr_device_class = SensorDeviceClass.TIMESTAMP
+    # The list changes almost every minute, the history is in the states
+    _unrecorded_attributes = frozenset({ATTR_TIMES})
 
     def __init__(
         self,
@@ -404,7 +410,7 @@ def _hub_device_info(coordinator: DeparturesDataUpdateCoordinator) -> DeviceInfo
         identifiers={(DOMAIN, coordinator.config_entry.entry_id)},
         name=coordinator.hub_name,
         entry_type=DeviceEntryType.SERVICE,
-        configuration_url=PROVIDER_URL,
+        configuration_url=PROVIDER_SOURCES_URL,
     )
 
 

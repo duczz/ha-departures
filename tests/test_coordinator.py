@@ -303,7 +303,59 @@ async def test_error_on_further_page_keeps_first_page(two_line_coordinator):
     departures = await coordinator._async_update_data()
 
     assert len(departures) == 5
-    assert coordinator._deep_search_after is None
+
+    # the search pauses, it is not repeated with every update
+    coordinator._client.get.reset_mock(side_effect=True)
+    coordinator._client.get.return_value = _page(busy, cursor="cursor-1")
+    await coordinator._async_update_data()
+
+    assert len(_requested_params(coordinator)) == 1
+    assert coordinator._deep_search_after < dt_util.utcnow() + timedelta(minutes=6)
+
+
+async def test_window_has_an_upper_limit(coordinator):
+    """Many lines do not request more stop times than the limit."""
+    coordinator.lines = 15
+    coordinator._client.get.return_value = _page([_stop_time("trip-1")])
+
+    await coordinator._async_update_data()
+
+    assert _requested_params(coordinator)[0]["n"] == "1000"
+
+
+@pytest.mark.parametrize(
+    ("status", "retry_after", "expected"),
+    [
+        (429, None, 180),
+        (429, "120", 120),
+        # never faster than the normal updates, never paused for days
+        (429, "5", 60),
+        (503, "86400", 3600),
+        (503, None, None),
+    ],
+)
+async def test_api_can_pause_the_updates(coordinator, status, retry_after, expected):
+    """Home Assistant waits as long as the API asks for."""
+    error = _response_error(status)
+    error.headers = {"Retry-After": retry_after} if retry_after else None
+    coordinator._client.get.side_effect = error
+
+    with pytest.raises(UpdateFailed) as failed:
+        await coordinator._async_update_data()
+
+    assert failed.value.retry_after == expected
+
+
+async def test_rate_limit_pauses_the_search(two_line_coordinator):
+    """Is the API busy, the search for missing lines waits as well."""
+    coordinator = two_line_coordinator
+    error = _response_error(429)
+    error.headers = {"Retry-After": "1200"}
+    coordinator._client.get.side_effect = [_page([], cursor="cursor-1"), error]
+
+    await coordinator._async_update_data()
+
+    assert coordinator._deep_search_after > dt_util.utcnow() + timedelta(minutes=19)
 
 
 # ---------------------------------------------------------------------------
@@ -465,6 +517,18 @@ async def test_all_stop_ids_unknown_raises_update_failed(multi_stop_coordinator)
         await coordinator._async_update_data()
 
     assert _queried_stop_ids(coordinator) == ["stop-1", "stop-2"]
+
+
+async def test_outage_does_not_flood_the_log(multi_stop_coordinator, caplog):
+    """A longer outage is logged once, not with every update."""
+    coordinator = multi_stop_coordinator
+    coordinator._client.get.side_effect = _response_error(404)
+
+    for _ in range(5):
+        await coordinator.async_refresh()
+
+    logged = [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert len(logged) == 2  # the unknown stop ID and the failed update
 
 
 async def test_other_http_error_does_not_try_next_stop_id(multi_stop_coordinator):

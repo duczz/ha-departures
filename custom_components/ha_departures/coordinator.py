@@ -15,16 +15,19 @@ from homeassistant.helpers.update_coordinator import (
 from homeassistant.util import dt as dt_util
 
 from .api.data_classes import ApiCommand, Departure
-from .api.motis_api import MotisApi
+from .api.motis_api import MotisApi, retry_after_seconds
 from .const import (
     CONF_API_ROUTE_ID,
     CONF_LINES,
     CONF_STOP_COORD,
     CONF_STOP_IDS,
     DOMAIN,
+    FAILED_SEARCH_RETRY_INTERVAL,
     ISSUE_LINE_RENAMED,
+    MAX_RETRY_AFTER,
     MISSING_LINES_RETRY_INTERVAL,
     RADIUS_FOR_STOPS_REQUEST,
+    RATE_LIMIT_PAUSE,
     REQUEST_API_URL,
     REQUEST_EXTRA_PAGE_SIZE,
     REQUEST_MAX_STOP_TIMES,
@@ -53,6 +56,19 @@ def renamed_issue_id(entry_id: str, line: dict) -> str:
         f"{ISSUE_LINE_RENAMED}_{entry_id}_"
         f"{line.get('route_id')}_{line.get('direction_id')}"
     )
+
+
+def _pause_seconds(error: Exception) -> float | None:
+    """Return how long to pause the requests after an error, None if not at all."""
+    if not isinstance(error, ClientResponseError):
+        return None
+
+    pause = retry_after_seconds(error)
+
+    if pause is None:
+        return RATE_LIMIT_PAUSE if error.status == 429 else None
+
+    return min(max(pause, UPDATE_INTERVAL), MAX_RETRY_AFTER)
 
 
 class DeparturesDataUpdateCoordinator(TimestampDataUpdateCoordinator[list[Departure]]):
@@ -87,6 +103,7 @@ class DeparturesDataUpdateCoordinator(TimestampDataUpdateCoordinator[list[Depart
         self._window_n: int = 0
         self._deep_search_after: datetime | None = None
         self._missing_logged: set[tuple[str, str]] = set()
+        self._unknown_stops_logged: set[str] = set()
 
         # Routes a missing line may have been renamed to, per repair issue ID:
         # {issue ID: {route ID: destination}}
@@ -143,7 +160,9 @@ class DeparturesDataUpdateCoordinator(TimestampDataUpdateCoordinator[list[Depart
             return await self._fetch_data()
         except (ClientError, TimeoutError) as e:
             _LOGGER.debug("Error fetching data from API. Error: %s", e)
-            raise UpdateFailed(f"API request failed: {e}") from e
+            raise UpdateFailed(
+                f"API request failed: {e}", retry_after=_pause_seconds(e)
+            ) from e
         except (KeyError, ValueError, TypeError, AttributeError) as e:
             _LOGGER.debug("Unexpected API response. Error: %s", e)
             raise UpdateFailed(f"Unexpected API response: {e}") from e
@@ -168,7 +187,10 @@ class DeparturesDataUpdateCoordinator(TimestampDataUpdateCoordinator[list[Depart
             PARAMS = {
                 "stopId": stop_id,
                 "n": str(
-                    max(REQUEST_TIMES_PER_LINE_COUNT * self.lines, self._window_n)
+                    min(
+                        max(REQUEST_TIMES_PER_LINE_COUNT * self.lines, self._window_n),
+                        REQUEST_MAX_STOP_TIMES,
+                    )
                 ),
                 "radius": str(RADIUS_FOR_STOPS_REQUEST),
             }
@@ -188,15 +210,21 @@ class DeparturesDataUpdateCoordinator(TimestampDataUpdateCoordinator[list[Depart
                 if e.status != 404 or index == len(stop_ids) - 1:
                     raise
 
-                _LOGGER.warning(
+                # Once per stop ID: if no stop ID works, this comes with every update
+                _LOGGER.log(
+                    logging.DEBUG
+                    if stop_id in self._unknown_stops_logged
+                    else logging.WARNING,
                     "Hub '%s': the API does not know stop ID %s (HTTP 404), "
                     "trying the next one",
                     self._hub_name,
                     stop_id,
                 )
+                self._unknown_stops_logged.add(stop_id)
                 continue
 
             self._query_stop_id = stop_id
+            self._unknown_stops_logged.discard(stop_id)
 
             _LOGGER.debug(
                 "Received %s stop times for stop_id: %s",
@@ -262,7 +290,8 @@ class DeparturesDataUpdateCoordinator(TimestampDataUpdateCoordinator[list[Depart
         regional train behind the city buses of a station). Loading stops at
         REQUEST_MAX_STOP_TIMES. Lines that are still missing afterwards (not
         running, or route ID changed) pause the search for a while, so they do
-        not cost additional requests with every update.
+        not cost additional requests with every update. A failed request pauses
+        it as well and is not retried: the first page has to be shown soon.
         """
         stop_times: list[dict] = list(first_page.get("stopTimes", []))
         cursor = first_page.get("nextPageCursor")
@@ -297,7 +326,6 @@ class DeparturesDataUpdateCoordinator(TimestampDataUpdateCoordinator[list[Depart
                             ),
                             "pageCursor": cursor,
                         },
-                        retry=REQUEST_RETRIES,
                         timeout=REQUEST_TIMEOUT,
                     )
                     stop_times.extend(page.get("stopTimes", []))
@@ -308,6 +336,9 @@ class DeparturesDataUpdateCoordinator(TimestampDataUpdateCoordinator[list[Depart
             except (ClientError, TimeoutError, ValueError, AttributeError) as e:
                 # The first page is complete data; failing here must not drop it
                 _LOGGER.debug("Error loading further stop times: %s", e)
+                self._deep_search_after = dt_util.utcnow() + timedelta(
+                    seconds=max(FAILED_SEARCH_RETRY_INTERVAL, _pause_seconds(e) or 0)
+                )
                 return {**first_page, "stopTimes": stop_times}
 
         if searched:

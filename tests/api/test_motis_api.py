@@ -7,7 +7,10 @@ from aiohttp import ClientError, ClientResponseError
 from aioresponses import aioresponses
 
 from custom_components.ha_departures.api.data_classes import ApiCommand
-from custom_components.ha_departures.api.motis_api import MotisApi
+from custom_components.ha_departures.api.motis_api import (
+    MotisApi,
+    retry_after_seconds,
+)
 
 
 @pytest.fixture
@@ -148,12 +151,9 @@ async def test_get_timeout_is_retried(mock_api, monkeypatch):  # noqa: D103
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("status", "level"),
-    [(404, logging.DEBUG), (400, logging.WARNING)],
-)
-async def test_get_failure_log_level(mock_api, caplog, status, level):
-    """An unknown stop (404) is only logged for debugging, other errors as warning."""
+@pytest.mark.parametrize("status", [400, 404, 429, 503])
+async def test_failure_is_logged_by_the_caller(mock_api, caplog, status):
+    """The client only logs for debugging, otherwise outages flood the log."""
     params = {"param1": "value1"}
 
     with aioresponses() as mocked:
@@ -167,4 +167,55 @@ async def test_get_failure_log_level(mock_api, caplog, status, level):
 
     failed = [r for r in caplog.records if "failed after" in r.getMessage()]
 
-    assert [r.levelno for r in failed] == [level]
+    assert [r.levelno for r in failed] == [logging.DEBUG]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status", "headers", "requests"),
+    [(503, {}, 2), (503, {"Retry-After": "60"}, 1), (429, {}, 1)],
+)
+async def test_no_retry_if_the_api_wants_a_pause(
+    mock_api, monkeypatch, status, headers, requests
+):
+    """Only failures of the server are retried, not rejected requests."""
+    calls = []
+
+    async def no_sleep(_seconds):
+        return None
+
+    monkeypatch.setattr("asyncio.sleep", no_sleep)
+
+    with aioresponses() as mocked:
+        mocked.get(
+            f"http://test.api/{ApiCommand.STOP_TIMES.value}",
+            status=status,
+            headers=headers,
+            repeat=True,
+            callback=lambda *_args, **_kwargs: calls.append(1),
+        )
+
+        with pytest.raises(ClientResponseError):
+            await mock_api.get(ApiCommand.STOP_TIMES, retry=1)
+
+    assert len(calls) == requests
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("120", 120),
+        ("Mon, 28 Dec 2026 12:10:00 GMT", 600),
+        ("Mon, 28 Dec 2026 11:00:00 GMT", 0),
+        ("soon", None),
+        ("", None),
+    ],
+)
+def test_retry_after_seconds(freezer, value, expected):
+    """The header contains seconds or a date."""
+    freezer.move_to("2026-12-28 12:00:00+00:00")
+    error = ClientResponseError(None, (), status=429, headers={"Retry-After": value})
+
+    assert retry_after_seconds(error) == expected
+    error.headers = None
+    assert retry_after_seconds(error) is None

@@ -263,7 +263,9 @@ async def _fetch_lines(
     """Fetch the lines that depart from the given stops.
 
     The API also reports departures of other stops it considers equivalent. They
-    are left out like in the coordinator, their sensors would stay empty.
+    are left out like in the coordinator, their sensors would stay empty. For the
+    same reason most stops need no request of their own: a stop is skipped if its
+    departures were already part of a response.
 
     :param label: Name of the hub/stop, only used to make log messages readable
     :raises ValueError: If there are no lines because of a failed request. The
@@ -272,6 +274,7 @@ async def _fetch_lines(
 
     lines: list[Line] = []
     error: str | None = None
+    covered: set[str] = set()
 
     api = MotisApi(base_url=REQUEST_API_URL)
 
@@ -283,6 +286,11 @@ async def _fetch_lines(
             # The IDs of another feed year are only needed if the feed of the
             # configured ones is gone
             break
+
+        if stop_id_matches(stop_id, list(covered)) or any(
+            stop_id_matches(x, [stop_id]) for x in covered
+        ):
+            continue
 
         _LOGGER.debug("Fetching stop times for stop: %s", stop_id)
 
@@ -296,6 +304,11 @@ async def _fetch_lines(
                 },
             )
 
+            covered.add(stop_id)
+            covered.update(
+                stop_time.get("place", {}).get("stopId", stop_id)
+                for stop_time in stop_times.get("stopTimes", [])
+            )
             own_stop_times = [
                 stop_time
                 for stop_time in stop_times.get("stopTimes", [])

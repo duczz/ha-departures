@@ -417,3 +417,31 @@ async def test_fetch_lines_uses_next_feed_year_if_stop_is_gone(monkeypatch):
 
     assert len(await _fetch_lines(["at-X-2097_at:1"])) == 1
     assert asked == ["at-X-2097_at:1", "at-X-2098_at:1", "at-X-2099_at:1"]
+
+
+async def test_fetch_lines_skips_stops_of_an_earlier_response(monkeypatch):
+    """Platforms whose departures were already reported need no request."""
+    asked = []
+
+    async def request(_api, _command, params):
+        asked.append(params["stopId"])
+        platforms = {"x_1:1": ["x_1:1", "x_1:2"], "x_9": ["x_9:1"]}[params["stopId"]]
+        return {
+            "stopTimes": [
+                {
+                    "routeId": p,
+                    "directionId": "0",
+                    "mode": "BUS",
+                    "place": {"stopId": p},
+                }
+                for p in platforms
+            ]
+        }
+
+    module = "custom_components.ha_departures.config_flow"
+    monkeypatch.setattr(f"{module}._send_api_request", request)
+
+    lines = await _fetch_lines(["x_1:1", "x_1:2", "x_1:2_G", "x_9", "x_9:4"])
+
+    assert asked == ["x_1:1", "x_9"]
+    assert {x.route_id for x in lines} == {"x_1:1", "x_1:2", "x_9:1"}
