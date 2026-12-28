@@ -34,6 +34,8 @@ CONF_STOP_COORD: Final = "stop_coord"
 CONF_API_URL: Final = "api_url"
 CONF_ENDPOINT: Final = "endpoint"
 CONF_LINES: Final = "lines"
+# Route ID the user confirmed as the new one of a configured line (see repairs.py)
+CONF_API_ROUTE_ID: Final = "api_route_id"
 CONF_AVAILABLE_LINES: Final = "available_lines"
 CONF_HUB_NAME: Final = "hub_name"
 CONF_ERROR_NO_STOP_FOUND: Final = "no_stop_found"
@@ -41,6 +43,9 @@ CONF_ERROR_NO_LINE_SELECTED: Final = "no_line_selected"
 CONF_ERROR_NO_CHANGES_OPTIONS: Final = "no_changes_configured"
 CONF_ERROR_INVALID_RESPONSE: Final = "invalid_api_response"
 CONF_ERROR_CONNECTION_FAILED: Final = "connection_failed"
+
+# Repair issues
+ISSUE_LINE_RENAMED: Final = "line_renamed"
 
 # Sensor attributes
 ATTR_LINE_NAME: Final = "line_name"

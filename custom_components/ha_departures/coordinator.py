@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from aiohttp import ClientError, ClientResponseError
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import (
     TimestampDataUpdateCoordinator,
@@ -16,10 +17,12 @@ from homeassistant.util import dt as dt_util
 from .api.data_classes import ApiCommand, Departure
 from .api.motis_api import MotisApi
 from .const import (
+    CONF_API_ROUTE_ID,
     CONF_LINES,
     CONF_STOP_COORD,
     CONF_STOP_IDS,
     DOMAIN,
+    ISSUE_LINE_RENAMED,
     MISSING_LINES_RETRY_INTERVAL,
     RADIUS_FOR_STOPS_REQUEST,
     REQUEST_API_URL,
@@ -32,9 +35,24 @@ from .const import (
     STALE_DATA_TIMEOUT,
     UPDATE_INTERVAL,
 )
-from .helper import route_id_matches, stop_id_matches, unique_stop_ids
+from .helper import (
+    changed_route_id_matches,
+    feed_year_variants,
+    is_same_vehicle,
+    route_id_matches,
+    stop_id_matches,
+    unique_stop_ids,
+)
 
 _LOGGER: logging.Logger = logging.getLogger(__name__)
+
+
+def renamed_issue_id(entry_id: str, line: dict) -> str:
+    """Return the ID of the repair issue for a (possibly) renamed line."""
+    return (
+        f"{ISSUE_LINE_RENAMED}_{entry_id}_"
+        f"{line.get('route_id')}_{line.get('direction_id')}"
+    )
 
 
 class DeparturesDataUpdateCoordinator(TimestampDataUpdateCoordinator[list[Departure]]):
@@ -69,6 +87,10 @@ class DeparturesDataUpdateCoordinator(TimestampDataUpdateCoordinator[list[Depart
         self._window_n: int = 0
         self._deep_search_after: datetime | None = None
         self._missing_logged: set[tuple[str, str]] = set()
+
+        # Routes a missing line may have been renamed to, per repair issue ID:
+        # {issue ID: {route ID: destination}}
+        self.renamed_candidates: dict[str, dict[str, str]] = {}
 
         self._client = MotisApi(REQUEST_API_URL, async_get_clientsession(hass))
 
@@ -134,6 +156,7 @@ class DeparturesDataUpdateCoordinator(TimestampDataUpdateCoordinator[list[Depart
         # to decrease amount of requests to the server. If the API does not
         # know a stop ID (anymore), the next one is tried.
         stop_ids = unique_stop_ids(self._stop_ids)
+        stop_ids += feed_year_variants(stop_ids, dt_util.now().year)
 
         if self._query_stop_id in stop_ids:
             stop_ids.remove(self._query_stop_id)
@@ -193,8 +216,8 @@ class DeparturesDataUpdateCoordinator(TimestampDataUpdateCoordinator[list[Depart
         """Map each configured line to its first stop time position.
 
         Returns the positions of the exact route ID and, separately, of a
-        route ID whose route type suffix changed. The latter is only used for
-        lines without any exact match.
+        changed route ID (see helper.changed_route_id_matches). The latter is
+        only used for lines without any exact match.
         """
         exact: dict[int, int] = {}
         changed: dict[int, int] = {}
@@ -218,9 +241,9 @@ class DeparturesDataUpdateCoordinator(TimestampDataUpdateCoordinator[list[Depart
 
                 if route_id_matches(route_id, line.get("route_id", "unknown")):
                     exact[index] = position
-                elif index not in changed and route_id_matches(
+                elif index not in changed and changed_route_id_matches(
                     route_id,
-                    line.get("route_id", "unknown"),
+                    (line.get("route_id", "unknown"), line.get(CONF_API_ROUTE_ID)),
                     stop_time.get("routeType"),
                     stop_time.get("routeShortName"),
                     line.get("route_short_name"),
@@ -245,6 +268,8 @@ class DeparturesDataUpdateCoordinator(TimestampDataUpdateCoordinator[list[Depart
         cursor = first_page.get("nextPageCursor")
         first, changed = self._first_positions(stop_times)
         searched = False
+        # Without a cursor the first page already holds everything there is
+        complete = not cursor
 
         if (
             len(first) < len(self._lines)
@@ -286,6 +311,7 @@ class DeparturesDataUpdateCoordinator(TimestampDataUpdateCoordinator[list[Depart
                 return {**first_page, "stopTimes": stop_times}
 
         if searched:
+            complete = True
             # A line found only with a changed route ID keeps being searched
             # for its exact one, but not with every update
             self._deep_search_after = (
@@ -303,6 +329,7 @@ class DeparturesDataUpdateCoordinator(TimestampDataUpdateCoordinator[list[Depart
             else 0
         )
         self._log_missing_lines(first, len(stop_times))
+        self._update_renamed_issues(first, stop_times, complete=complete)
 
         return {**first_page, "stopTimes": stop_times}
 
@@ -330,6 +357,105 @@ class DeparturesDataUpdateCoordinator(TimestampDataUpdateCoordinator[list[Depart
                     key[1],
                     count,
                 )
+
+    def _find_renamed_candidates(
+        self, line: dict, stop_times: list[dict]
+    ) -> dict[str, str]:
+        """Return the routes a missing line may have been renamed to.
+
+        These are routes of the same name, direction and kind of vehicle at
+        the configured stops that belong to no other configured line. Different
+        lines can share all of this (measured in Regensburg: two bus lines
+        "5"), so a candidate is never used without the user's confirmation.
+        """
+        name = line.get("route_short_name")
+        direction = line.get("direction_id")
+        candidates: dict[str, str] = {}
+
+        if not name:
+            return candidates
+
+        for stop_time in stop_times:
+            route_id = stop_time.get("routeId")
+
+            if (
+                not route_id
+                or route_id in candidates
+                or stop_time.get("routeShortName") != name
+                or stop_time.get("directionId") != direction
+                or not is_same_vehicle(
+                    line.get("route_id", ""),
+                    line.get("transport_mode"),
+                    stop_time.get("routeType"),
+                    stop_time.get("mode"),
+                )
+                or not stop_id_matches(
+                    stop_time.get("place", {}).get("stopId", ""), self.stop_ids
+                )
+            ):
+                continue
+
+            if any(
+                other.get("direction_id") == direction
+                and changed_route_id_matches(
+                    route_id,
+                    (other.get("route_id", "unknown"), other.get(CONF_API_ROUTE_ID)),
+                    stop_time.get("routeType"),
+                    name,
+                    other.get("route_short_name"),
+                )
+                for other in self._lines
+            ):
+                continue
+
+            candidates[route_id] = stop_time.get("headsign") or "?"
+
+        return candidates
+
+    def _update_renamed_issues(
+        self, first: dict[int, int], stop_times: list[dict], *, complete: bool
+    ) -> None:
+        """Create or remove the repair issues for lines that may be renamed.
+
+        An issue is only created after a complete search, and only removed when
+        the line is found again: removing it whenever the candidates are out of
+        sight would also forget that the user chose to ignore it.
+        """
+        for index, line in enumerate(self._lines):
+            issue_id = renamed_issue_id(self.config_entry.entry_id, line)
+
+            if index in first:
+                self.renamed_candidates.pop(issue_id, None)
+                ir.async_delete_issue(self.hass, DOMAIN, issue_id)
+                continue
+
+            if not complete:
+                continue
+
+            candidates = self._find_renamed_candidates(line, stop_times)
+
+            if not candidates:
+                continue
+
+            self.renamed_candidates[issue_id] = candidates
+            ir.async_create_issue(
+                self.hass,
+                DOMAIN,
+                issue_id,
+                data={
+                    "entry_id": self.config_entry.entry_id,
+                    "route_id": line.get("route_id"),
+                    "direction_id": line.get("direction_id"),
+                },
+                is_fixable=True,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key=ISSUE_LINE_RENAMED,
+                translation_placeholders={
+                    "hub": self._hub_name,
+                    "line": line.get("route_short_name", "?"),
+                    "destination": line.get("head_sign", "?"),
+                },
+            )
 
     def _process_data(self, api_response: dict) -> list[Departure]:
         """Process data in a separate thread to avoid blocking the event loop."""

@@ -121,16 +121,24 @@ class Line:
     mode: TransportMode
     # GTFS route type as reported by the API; not stored with the line
     route_type: int | None = field(default=None, compare=False)
+    # Route ID the API uses now, confirmed by the user in a repair. The stored
+    # route_id stays, because the unique IDs of the sensors contain it.
+    api_route_id: str | None = field(default=None, compare=False)
 
     def to_dict(self) -> dict[str, Any]:
         """Convert Line object to dictionary."""
-        return {
+        data = {
             "route_id": self.route_id,
             "direction_id": self.direction_id,
             "head_sign": self.head_sign,
             "route_short_name": self.route_short_name,
             "transport_mode": self.mode.value,
         }
+
+        if self.api_route_id:
+            data["api_route_id"] = self.api_route_id
+
+        return data
 
     @staticmethod
     def from_dict(data: dict[str, Any]) -> "Line":
@@ -141,6 +149,7 @@ class Line:
             head_sign=data.get("head_sign", "unknown"),
             route_short_name=data.get("route_short_name", "unknown"),
             mode=TransportMode(data.get("transport_mode", "unknown")),
+            api_route_id=data.get("api_route_id"),
         )
 
     def __hash__(self) -> int:

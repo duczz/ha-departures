@@ -57,5 +57,32 @@
       "abort": {
           "no_changes_configured": "No changes configured"
       }
+  },
+  "issues": {
+      "line_renamed": {
+          "title": "Line {line} to {destination} may have a new ID",
+          "fix_flow": {
+              "step": {
+                  "confirm": {
+                      "title": "{hub}: line {line} to {destination}",
+                      "description": "The data source no longer reports departures for this line at `{hub}`, but it does for a line of the same name. The line was probably given a new ID.\n\nCheck the destination and confirm only if it is the same line. Your sensors are kept.\n\nIf it is a different line, or yours is just not running at the moment, close this window and ignore the issue.\n\nPrevious ID: `{route_id}`",
+                      "data": {
+                          "api_route_id": "New route"
+                      }
+                  }
+              },
+              "abort": {
+                  "hub_not_loaded": "The hub is not loaded. Please try again later.",
+                  "no_candidates": "No matching route is available at the moment. Please try again later."
+              }
+          }
+      }
+  },
+  "selector": {
+      "line_status": {
+          "options": {
+              "no_departures": "currently no departures"
+          }
+      }
   }
 }

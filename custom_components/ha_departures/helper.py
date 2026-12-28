@@ -55,6 +55,35 @@ def normalize_stop_id(stop_id: str) -> str:
     return re.sub(r"(?:_G)+$", "", stop_id)
 
 
+# Year at the end of a feed tag, e.g. "at-PTA-Eastern-Region-Flex-2027_..."
+_FEED_YEAR = re.compile(r"^([^_]*-)20\d{2}(?=_)")
+
+
+def without_feed_year(api_id: str) -> str:
+    """Return a stop or route ID without the year of its feed.
+
+    Some feeds are published anew every year under a tag with the year. The
+    IDs behind the tag stay the same: "...-Flex-2026_at:49:1744:0:1" became
+    "...-Flex-2027_at:49:1744:0:1" (measured).
+    """
+    return _FEED_YEAR.sub(r"\1", api_id)
+
+
+def feed_year_variants(stop_ids: list[str], year: int) -> list[str]:
+    """Return the stop IDs as the feeds of this and the next year name them.
+
+    Only stop IDs of feeds with a year have variants. The next year is needed
+    because the feed is replaced before the year ends.
+    """
+    return [
+        variant
+        for new_year in (year, year + 1)
+        for stop_id in stop_ids
+        if (variant := _FEED_YEAR.sub(rf"\g<1>{new_year}", stop_id)) != stop_id
+        and variant not in stop_ids
+    ]
+
+
 def unique_stop_ids(stop_ids: list) -> list[str]:
     """Return the normalized stop IDs without duplicates, keeping the order.
 
@@ -70,12 +99,13 @@ def stop_id_matches(stop_id: str, configured_ids: list[str]) -> bool:
     A stop matches if its normalized ID equals a configured (normalized) ID or is
     a child of it, e.g. platform "...:9991:1:1" for the configured stop "...:9991".
     The child check respects the ":" boundary, so "...:91" never matches "...:911".
+    The year of the feed is ignored (see ``without_feed_year``).
     """
-    normalized = normalize_stop_id(stop_id)
+    normalized = without_feed_year(normalize_stop_id(stop_id))
 
     return any(
         normalized == base or normalized.startswith(f"{base}:")
-        for base in (normalize_stop_id(c) for c in configured_ids)
+        for base in (without_feed_year(normalize_stop_id(c)) for c in configured_ids)
     )
 
 
@@ -124,6 +154,22 @@ _VEHICLE_CLASS: dict[int, str] = {
 }
 
 
+# Chain of "_D" markers in front of the route type suffix
+_DUPLICATE_MARKERS = re.compile(r"(?:_D)+(?=_\d{1,4}$)")
+
+
+def canonical_route_id(route_id: str) -> str:
+    """Return the notation-independent form of a DELFI route ID.
+
+    The feed writes the same line in different notations over time. Measured
+    changes, each with the same line name, direction and destination:
+
+    * "...:60-607|607|StadtBus:1069_3" became "...:60-607_607_StadtBus:1069_3"
+    * "...:RE2:_106" became "...:RE2:_D_D_106"
+    """
+    return _DUPLICATE_MARKERS.sub("", route_id.replace("|", "_"))
+
+
 def vehicle_class(route_type: int | str | None) -> str | None:
     """Return the vehicle class of a GTFS route type, None if unknown."""
     try:
@@ -156,11 +202,14 @@ def route_id_matches(
     * the short names are equal and not empty,
     * an identifier remains after the feed tag (feeds with plain numeric
       route IDs have no route type suffix, the number is the line itself),
-    * the rest of the IDs matches at an "_" boundary.
+    * the rest of the IDs matches at an "_" boundary, regardless of their
+      notation (``canonical_route_id``).
 
     Only DELFI (feed tag "de-DELFI") is handled this way: there the change of
-    the route type was observed, and its suffix always is the route type.
-    Other feeds keep the exact match only.
+    the route type and of the notation was observed, and its suffix always is
+    the route type.
+    For other feeds only the year of the feed may differ, if the short names
+    are equal and not empty (see ``without_feed_year``).
 
     Callers use the changed ID only for lines whose exact route ID is not in
     the data.
@@ -168,8 +217,17 @@ def route_id_matches(
     if route_id.endswith(configured_route_id):
         return True
 
+    if not route_short_name or route_short_name != configured_short_name:
+        return False
+
+    if without_feed_year(route_id) == without_feed_year(configured_route_id):
+        return True
+
     if not route_id.startswith(_ROUTE_TYPE_CHANGING_FEED):
         return False
+
+    route_id = canonical_route_id(route_id)
+    configured_route_id = canonical_route_id(configured_route_id)
 
     api_suffix = _ROUTE_TYPE_SUFFIX.search(route_id)
     stored_suffix = _ROUTE_TYPE_SUFFIX.search(configured_route_id)
@@ -182,9 +240,6 @@ def route_id_matches(
     if api_class is None or api_class != vehicle_class(stored_suffix.group(1)):
         return False
 
-    if not route_short_name or route_short_name != configured_short_name:
-        return False
-
     api_base = route_id[: api_suffix.start()]
     stored_base = configured_route_id[: stored_suffix.start()]
 
@@ -193,4 +248,57 @@ def route_id_matches(
 
     return api_base.endswith(stored_base) and (
         len(api_base) == len(stored_base) or api_base[-len(stored_base) - 1] == "_"
+    )
+
+
+def changed_route_id_matches(
+    route_id: str,
+    known_route_ids: tuple[str | None, ...],
+    route_type: int | str | None,
+    route_short_name: str | None,
+    configured_short_name: str | None,
+) -> bool:
+    """Check whether a route ID is a changed one of a configured line.
+
+    The known route IDs of a line are the stored one and, if any, the one the
+    user confirmed in a repair. The route ID may differ from them only in ways
+    known to be harmless (see ``route_id_matches``). Callers prefer the exact
+    stored route ID.
+    """
+    return any(
+        route_id_matches(
+            route_id,
+            known_id,
+            route_type,
+            route_short_name,
+            configured_short_name,
+        )
+        for known_id in known_route_ids
+        if known_id
+    )
+
+
+def is_same_vehicle(
+    configured_route_id: str,
+    configured_mode: str | None,
+    route_type: int | str | None,
+    mode: str | None,
+) -> bool:
+    """Check whether a departure runs with the kind of vehicle of a line.
+
+    The mode of a line may differ between its trips (e.g. a regional train
+    reported as long distance), so for DELFI the route type at the end of the
+    stored route ID is compared as well.
+    """
+    if mode and mode == configured_mode:
+        return True
+
+    if not configured_route_id.startswith(_ROUTE_TYPE_CHANGING_FEED):
+        return False
+
+    suffix = _ROUTE_TYPE_SUFFIX.search(configured_route_id)
+    configured_class = vehicle_class(suffix.group(1)) if suffix else None
+
+    return configured_class is not None and configured_class == vehicle_class(
+        route_type
     )

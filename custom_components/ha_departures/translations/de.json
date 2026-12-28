@@ -57,5 +57,32 @@
       "abort": {
           "no_changes_configured": "Keine Änderungen konfiguriert"
       }
+  },
+  "issues": {
+      "line_renamed": {
+          "title": "Linie {line} nach {destination} hat vielleicht eine neue Kennung",
+          "fix_flow": {
+              "step": {
+                  "confirm": {
+                      "title": "{hub}: Linie {line} nach {destination}",
+                      "description": "Die Datenquelle liefert für diese Linie an `{hub}` keine Abfahrten mehr, wohl aber für eine Linie mit demselben Namen. Wahrscheinlich hat die Linie eine neue Kennung bekommen.\n\nPrüfen Sie das Fahrtziel und bestätigen Sie nur, wenn es dieselbe Linie ist. Ihre Sensoren bleiben erhalten.\n\nIst es eine andere Linie oder fährt Ihre Linie nur gerade nicht, schließen Sie dieses Fenster und ignorieren Sie den Hinweis.\n\nBisherige Kennung: `{route_id}`",
+                      "data": {
+                          "api_route_id": "Neue Linie"
+                      }
+                  }
+              },
+              "abort": {
+                  "hub_not_loaded": "Der Hub ist nicht geladen. Bitte versuchen Sie es später erneut.",
+                  "no_candidates": "Derzeit ist keine passende Linie verfügbar. Bitte versuchen Sie es später erneut."
+              }
+          }
+      }
+  },
+  "selector": {
+      "line_status": {
+          "options": {
+              "no_departures": "derzeit keine Abfahrten"
+          }
+      }
   }
 }

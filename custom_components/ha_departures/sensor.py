@@ -45,7 +45,7 @@ from .const import (
     SENSOR_REFRESH_INTERVAL,
 )
 from .coordinator import DeparturesDataUpdateCoordinator
-from .helper import route_id_matches
+from .helper import changed_route_id_matches, route_id_matches
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -92,6 +92,7 @@ class DeparturesLineEntity(
         self._transport = line_obj.mode
         self._route_name = line_obj.route_short_name
         self._route_id = line_obj.route_id
+        self._confirmed_route_id = line_obj.api_route_id
         self._destination = line_obj.head_sign
         self._direction_id = line_obj.direction_id
 
@@ -171,8 +172,9 @@ class DeparturesLineEntity(
     def _upcoming_departures(self) -> list[Departure]:
         """Return the cached departures of this line that are still ahead.
 
-        Departures with the exact route ID win; a route ID with a changed
-        route type suffix is only used if the exact one is not in the data.
+        Departures with the exact route ID win; a changed route ID (see
+        helper.changed_route_id_matches) is only used if the exact one is not
+        in the data.
         """
         now = dt_util.now()
         own = [
@@ -183,9 +185,9 @@ class DeparturesLineEntity(
         line = [d for d in own if route_id_matches(d.route_id, self._route_id)] or [
             d
             for d in own
-            if route_id_matches(
+            if changed_route_id_matches(
                 d.route_id,
-                self._route_id,
+                (self._route_id, self._confirmed_route_id),
                 d.route_type,
                 d.route_short_name,
                 self._route_name,

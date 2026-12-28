@@ -57,5 +57,32 @@
     "abort": {
       "no_changes_configured": "Aucune modification configurée"
     }
+  },
+  "issues": {
+    "line_renamed": {
+      "title": "La ligne {line} vers {destination} a peut-être un nouvel identifiant",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "{hub} : ligne {line} vers {destination}",
+            "description": "La source de données ne fournit plus de départs pour cette ligne à `{hub}`, mais elle en fournit pour une ligne du même nom. La ligne a probablement reçu un nouvel identifiant.\n\nVérifiez la destination et confirmez uniquement s'il s'agit de la même ligne. Vos capteurs sont conservés.\n\nS'il s'agit d'une autre ligne, ou si la vôtre ne circule pas en ce moment, fermez cette fenêtre et ignorez le problème.\n\nIdentifiant précédent : `{route_id}`",
+            "data": {
+              "api_route_id": "Nouvelle ligne"
+            }
+          }
+        },
+        "abort": {
+          "hub_not_loaded": "Le hub n'est pas chargé. Veuillez réessayer plus tard.",
+          "no_candidates": "Aucune ligne correspondante n'est disponible pour le moment. Veuillez réessayer plus tard."
+        }
+      }
+    }
+  },
+  "selector": {
+    "line_status": {
+      "options": {
+        "no_departures": "aucun départ actuellement"
+      }
+    }
   }
 }

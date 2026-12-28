@@ -9,6 +9,8 @@
 
 This integration provides real-time information on upcoming departures across various public transport modes, including buses, subways, trams, and more.
 
+<p align="center">🚀 <a href="#installation">Installation</a> · ⚙️ <a href="#configuration">Configuration</a> · 🧩 <a href="#usage-in-dashboard">Examples</a></p>
+
 ***
 
 ## Mentioned in
@@ -173,6 +175,13 @@ You can any time add or remove connections to existing `hub's` (stop locations)
 
 Just click on :gear: icon, select or deselct the connections and click on `Submit`, Integration will add new connections to the integration.
 The status of removed connections will be changed to `not provided`.
+
+Connections marked with `currently no departures` are configured, but not among the next departures of the stop (e.g. school buses during holidays). Keep them selected if you still need them. After removing them, you can only add them again once they run.
+
+### Renamed connections
+The data source sometimes gives a connection a new internal ID. Known changes are recognized automatically, your sensors stay as they are: another notation of the same ID, or a new year in the name of the data feed.
+
+If a connection is no longer found, but another one with the same name and direction departs from the same stop, an issue is shown under `Settings` > `System` > `Repairs`. Check the destination and confirm the new connection there. Your sensors keep their entity IDs and history. If it is a different connection, or yours is just not running at the moment (e.g. school buses during holidays), ignore the issue.
 
 ## Usage in dashboard
 

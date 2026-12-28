@@ -57,5 +57,32 @@
     "abort": {
       "no_changes_configured": "Nie skonfigurowano żadnych zmian"
     }
+  },
+  "issues": {
+    "line_renamed": {
+      "title": "Linia {line} do {destination} może mieć nowy identyfikator",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "{hub}: linia {line} do {destination}",
+            "description": "Źródło danych nie podaje już odjazdów tej linii dla `{hub}`, ale podaje je dla linii o tej samej nazwie. Linia prawdopodobnie otrzymała nowy identyfikator.\n\nProszę sprawdzić kierunek i potwierdzić tylko wtedy, gdy jest to ta sama linia. Czujniki zostaną zachowane.\n\nJeśli jest to inna linia lub linia obecnie nie kursuje, proszę zamknąć to okno i zignorować problem.\n\nPoprzedni identyfikator: `{route_id}`",
+            "data": {
+              "api_route_id": "Nowa linia"
+            }
+          }
+        },
+        "abort": {
+          "hub_not_loaded": "Hub nie jest załadowany. Proszę spróbować ponownie później.",
+          "no_candidates": "Obecnie brak pasującej linii. Proszę spróbować ponownie później."
+        }
+      }
+    }
+  },
+  "selector": {
+    "line_status": {
+      "options": {
+        "no_departures": "obecnie brak odjazdów"
+      }
+    }
   }
 }

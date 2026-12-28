@@ -8,7 +8,9 @@ from custom_components.ha_departures.api.data_classes import Line, TransportMode
 from custom_components.ha_departures.config_flow import (
     DeparturesFlowHandler,
     DeparturesOptionsFlowHandler,
+    StopNotFoundError,
     _extract_lines_from_stop_times,
+    _fetch_lines,
     _line_label,
     _preselect_lines,
 )
@@ -78,6 +80,30 @@ def test_changed_route_type_is_preselected_and_kept():
     assert defaults == ["de-DELFI_de:beg:RE3:_106---0"]
     assert keep == {"de-DELFI_de:beg:RE3:_106---0": STORED_RE3}
     assert keep["de-DELFI_de:beg:RE3:_106---0"].route_id == "de-DELFI_de:beg:RE3:_100"
+
+
+def test_changed_notation_is_preselected_and_kept():
+    """A "|" became "_": the line stays selected with its stored route ID."""
+    stored = _line("de-DELFI_de:mvv:60-607|607|Bus:1_3", name="607", mode=BUS)
+    offered = _line(
+        "de-DELFI_de:mvv:60-607_607_Bus:1_3", name="607", mode=BUS, route_type=3
+    )
+
+    value = f"{offered.route_id}---0"
+    assert _preselect_lines([stored], [offered]) == ([value], {value: stored})
+
+
+def test_confirmed_route_is_preselected_and_kept():
+    """A route confirmed in a repair stays selected, saving keeps it."""
+    stored = _line("de-DELFI_1_3", name="607", mode=BUS)
+    stored.api_route_id = "de-DELFI_2_3"
+    offered = _line("de-DELFI_2_3", name="607", mode=BUS, route_type=3)
+
+    defaults, keep = _preselect_lines([stored], [offered])
+
+    assert defaults == ["de-DELFI_2_3---0"]
+    assert keep["de-DELFI_2_3---0"].to_dict()["api_route_id"] == "de-DELFI_2_3"
+    assert Line.from_dict(stored.to_dict()).api_route_id == "de-DELFI_2_3"
 
 
 def test_train_line_is_not_preselected_as_bus():
@@ -295,3 +321,108 @@ async def test_setup_shows_vehicle_symbol(monkeypatch):
         "🚆 RE3 - München Hbf",
         "🚌 RE3 - München Hbf",
     ]
+
+
+async def _open_options(monkeypatch, selected, available):
+    """Open the options and return the flow, the preselection and the options."""
+
+    async def fetch(*_args, **_kwargs):
+        return available
+
+    async def translations(*_args, **_kwargs):
+        return {
+            "component.ha_departures.selector.line_status.options.no_departures": (
+                "derzeit keine Abfahrten"
+            )
+        }
+
+    module = "custom_components.ha_departures.config_flow"
+    monkeypatch.setattr(f"{module}._fetch_lines", fetch)
+    monkeypatch.setattr(f"{module}.async_get_translations", translations)
+    flow = _flow(selected, [])
+    flow.hass = Mock()
+    flow.hass.config_entries.async_get_known_entry.return_value = Mock(
+        data={CONF_AVAILABLE_LINES: []}
+    )
+    form = await flow.async_step_init()
+    [(key, selector)] = form["data_schema"].schema.items()
+    return flow, key.default(), selector.config["options"]
+
+
+async def test_line_without_departures_stays_selected(monkeypatch):
+    """A school bus is kept during the holidays, wherever it is in the list."""
+    school = _line("de-DELFI_de:mvv:60-E07|E07|Bus:1_3", name="E07", mode=BUS)
+    flow, defaults, options = await _open_options(
+        monkeypatch, [school, API_RE3], [API_RE3]
+    )
+    value = f"{school.route_id}---0"
+
+    assert defaults == ["de-DELFI_de:beg:RE3:_106---0", value]
+    assert options[-1] == {
+        "value": value,
+        "label": "🚌 E07 - München Hbf (derzeit keine Abfahrten)",
+    }
+    assert (await flow.async_step_init({CONF_LINES: defaults}))["type"] == "abort"
+
+
+async def test_line_without_departures_can_be_removed(monkeypatch):
+    """It is only removed if the user deselects it, other changes keep it."""
+    school = _line("de-DELFI_1_3", name="E07", mode=BUS)
+    new = _line("de-DELFI_de:beg:RE2:_106", name="RE2", route_type=106)
+    available = [API_RE3, new]
+    re3, re2 = (f"{x.route_id}---0" for x in available)
+
+    flow, defaults, _ = await _open_options(monkeypatch, [school, API_RE3], available)
+    result = await flow.async_step_init({CONF_LINES: [*defaults, re2]})
+    assert {x["route_short_name"] for x in result["data"][CONF_LINES]} == {
+        "E07",
+        "RE3",
+        "RE2",
+    }
+
+    flow, _, _ = await _open_options(monkeypatch, [school, API_RE3], available)
+    result = await flow.async_step_init({CONF_LINES: [re3]})
+    assert [x["route_short_name"] for x in result["data"][CONF_LINES]] == ["RE3"]
+
+
+async def test_no_line_is_lost_if_the_api_fails(monkeypatch):
+    """Without any line from the API all configured ones stay selected."""
+    _, defaults, _ = await _open_options(monkeypatch, [API_RE3, STORED_RE3], [])
+
+    assert len(defaults) == 2
+
+
+async def test_prefixless_line_is_not_reported_as_missing(monkeypatch):
+    """A line found with the feed prefix added is not offered twice."""
+    stored = _line("de:beg:RE3:_106")
+    _, defaults, options = await _open_options(monkeypatch, [stored], [API_RE3])
+
+    assert defaults == ["de-DELFI_de:beg:RE3:_106---0"]
+    assert len(options) == 1
+
+
+async def test_fetch_lines_uses_next_feed_year_if_stop_is_gone(monkeypatch):
+    """Is the feed of the stored stop ID gone, the one of the new year is asked."""
+    asked = []
+
+    async def request(_api, _command, params):
+        asked.append(params["stopId"])
+        if "-2099_" in params["stopId"]:
+            return {
+                "stopTimes": [
+                    {
+                        "routeId": "at-X-2099_1",
+                        "directionId": "0",
+                        "mode": "BUS",
+                        "routeShortName": "500",
+                    }
+                ]
+            }
+        raise StopNotFoundError
+
+    module = "custom_components.ha_departures.config_flow"
+    monkeypatch.setattr(f"{module}._send_api_request", request)
+    monkeypatch.setattr(f"{module}.dt_util.now", lambda: Mock(year=2098))
+
+    assert len(await _fetch_lines(["at-X-2097_at:1"])) == 1
+    assert asked == ["at-X-2097_at:1", "at-X-2098_at:1", "at-X-2099_at:1"]

@@ -8,7 +8,7 @@ import voluptuous as vol
 from aiohttp import ClientError, ClientResponseError
 from homeassistant import config_entries
 from homeassistant.const import CONF_LATITUDE, CONF_LONGITUDE
-from homeassistant.core import callback
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.selector import (
     LocationSelector,
     SelectOptionDict,
@@ -16,6 +16,8 @@ from homeassistant.helpers.selector import (
     SelectSelectorConfig,
     SelectSelectorMode,
 )
+from homeassistant.helpers.translation import async_get_translations
+from homeassistant.util import dt as dt_util
 
 from .api.data_classes import ApiCommand, Line, Stop, TransportMode
 from .api.motis_api import MotisApi
@@ -38,7 +40,8 @@ from .const import (
 )
 from .helper import (
     bounding_box,
-    route_id_matches,
+    changed_route_id_matches,
+    feed_year_variants,
     unique_stop_ids,
     vehicle_class,
 )
@@ -175,7 +178,7 @@ def _preselect_lines(
     """Find the selector values of the configured lines.
 
     Returns the values to preselect and, for lines whose route ID changed
-    (see helper.route_id_matches), the configured line per value. Saving keeps
+    (see helper.changed_route_id_matches), the configured line per value. Saving keeps
     the configured line for those, so the sensor keeps its unique ID. A line
     found by its exact or prefixless route ID always wins over a changed one,
     a changed route ID is only used for a value no other configured line has,
@@ -214,9 +217,9 @@ def _preselect_lines(
                 for line in available
                 if line.direction_id == old_line.direction_id
                 and _line_value(line) not in found.values()
-                and route_id_matches(
+                and changed_route_id_matches(
                     line.route_id,
-                    old_line.route_id,
+                    (old_line.route_id, old_line.api_route_id),
                     line.route_type,
                     line.route_short_name,
                     old_line.route_short_name,
@@ -232,6 +235,35 @@ def _preselect_lines(
     return defaults, keep
 
 
+def _lines_without_departures(
+    selected: list[Line], defaults: list[str], keep: dict[str, Line]
+) -> list[Line]:
+    """Return the configured lines that _preselect_lines did not find.
+
+    The API only knows the lines among the next departures, so e.g. a school
+    bus is missing during the holidays.
+    """
+    return [
+        line
+        for line in dict.fromkeys(selected)
+        if line not in keep.values()
+        # a stored route ID may lack the feed prefix
+        and not any(value.endswith(_line_value(line)) for value in defaults)
+    ]
+
+
+async def _no_departures_text(hass: HomeAssistant) -> str:
+    """Return the translated hint for lines without departures."""
+    translations = await async_get_translations(
+        hass, hass.config.language, "selector", {DOMAIN}
+    )
+
+    return translations.get(
+        f"component.{DOMAIN}.selector.line_status.options.no_departures",
+        "currently no departures",
+    )
+
+
 async def _fetch_lines(
     stop_ids: list[str | Stop], unique: bool = True, label: str = ""
 ) -> list[Line]:
@@ -244,7 +276,15 @@ async def _fetch_lines(
 
     api = MotisApi(base_url=REQUEST_API_URL)
 
-    for stop_id in unique_stop_ids(stop_ids):
+    configured_ids = unique_stop_ids(stop_ids)
+    variants = feed_year_variants(configured_ids, dt_util.now().year)
+
+    for index, stop_id in enumerate([*configured_ids, *variants]):
+        if index >= len(configured_ids) and lines:
+            # The IDs of another feed year are only needed if the feed of the
+            # configured ones is gone
+            break
+
         _LOGGER.debug("Fetching stop times for stop: %s", stop_id)
 
         try:
@@ -578,7 +618,10 @@ class DeparturesOptionsFlowHandler(config_entries.OptionsFlow):
                     )
                 )
 
-            if lines_new_state == self._lines_selected:
+            # The order does not matter: lines without departures come last
+            if len(lines_new_state) == len(self._lines_selected) and set(
+                lines_new_state
+            ) == set(self._lines_selected):
                 _LOGGER.debug("No changes on entry configuration detected")
                 return self.async_abort(reason=CONF_ERROR_NO_CHANGES_OPTIONS)
 
@@ -624,6 +667,21 @@ class DeparturesOptionsFlowHandler(config_entries.OptionsFlow):
         valid_defaults, self._lines_kept = _preselect_lines(
             self._lines_selected, self._lines_available
         )
+
+        # Keep configured lines without departures selected. Otherwise saving
+        # would remove them, and they could not be selected again until they run
+        if missing := _lines_without_departures(
+            self._lines_selected, valid_defaults, self._lines_kept
+        ):
+            hint = await _no_departures_text(self.hass)
+
+            for line in missing:
+                value = _line_value(line)
+                self._lines_kept[value] = line
+                valid_defaults.append(value)
+                options_list.append(
+                    SelectOptionDict(label=f"{_line_label(line)} ({hint})", value=value)
+                )
 
         return self.async_show_form(
             step_id="init",

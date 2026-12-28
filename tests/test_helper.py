@@ -7,6 +7,7 @@ from homeassistant.util import dt as dt_util
 
 from custom_components.ha_departures.helper import (
     bounding_box,
+    feed_year_variants,
     normalize_stop_id,
     route_id_matches,
     stop_id_matches,
@@ -306,6 +307,52 @@ def test_unique_stop_ids(stop_ids, expected):
         # other feeds keep the exact match only
         ("de-VBB_de:vbb:RE1:_106", 106, "RE1", "de-VBB_de:vbb:RE1:_100", "RE1", False),
         ("dk-rejseplanen_16448_106", 106, "A", "dk-rejseplanen_16448_100", "A", False),
+        # DELFI changed "|" to "_" (measured), in both directions
+        (
+            "de-DELFI_de:mvv-muenchen:60-607_607_StadtBus:1069_3",
+            3,
+            "607",
+            "de-DELFI_de:mvv-muenchen:60-607|607|StadtBus:1069_3",
+            "607",
+            True,
+        ),
+        (
+            "de-DELFI_de:mvv-muenchen:60-607|607|StadtBus:1069_3",
+            3,
+            "607",
+            "de-DELFI_de:mvv-muenchen:60-607_607_StadtBus:1069_3",
+            "607",
+            True,
+        ),
+        # DELFI added "_D" markers (measured)
+        ("de-DELFI_de:beg:RE2:_D_D_106", 106, "RE2", "de:beg:RE2:_106", "RE2", True),
+        # the other checks still apply to a changed notation
+        (
+            "de-DELFI_de:mvv-muenchen:60-607_607_StadtBus:1069_3",
+            3,
+            "607",
+            "de-DELFI_de:mvv-muenchen:60-601|601|StadtBus:1069_3",
+            "601",
+            False,
+        ),
+        ("de-DELFI_de:rlp:re1:_D_102", 102, "RE1", "de:rlp:re1:_106", "RE1", False),
+        # two different bus lines "5" (measured in Regensburg)
+        ("de-DELFI_7032090_3", 3, "5", "de-DELFI_de:rvv:5gfn:1_3", "5", False),
+        # only the year of the feed changed (measured in Vienna)
+        (
+            "at-PTA-Eastern-Region-Flex-2027_at:vor:500:",
+            3,
+            "500",
+            "at-PTA-Eastern-Region-Flex-2026_at:vor:500:",
+            "500",
+            True,
+        ),
+        ("at-X-2027_at:vor:500:", 3, "500", "at-X-2026_at:vor:500:", "505", False),
+        ("at-X-2027_at:vor:500:", 3, "", "at-X-2026_at:vor:500:", "", False),
+        ("at-X-2027_at:vor:505:", 3, "500", "at-X-2026_at:vor:500:", "500", False),
+        ("at-Y-2027_at:vor:500:", 3, "500", "at-X-2026_at:vor:500:", "500", False),
+        # other feeds keep their notation
+        ("x-Feed_a_b_3", 3, "1", "x-Feed_a|b_3", "1", False),
         # unknown or "other" route types never match
         (
             "de-DELFI_de:mvv:X1:_1700",
@@ -348,3 +395,30 @@ def test_route_id_matches(
 def test_vehicle_class(route_type, expected):
     """Route types map to the vehicle classes of the Transitous backend."""
     assert vehicle_class(route_type) == expected
+
+
+@pytest.mark.parametrize(
+    ("api_stop_id", "expected"),
+    [
+        ("at-X-Flex-2027_at:49:1744:0:1", True),
+        ("at-X-Flex-2027_at:49:1744:0:1:9", True),
+        ("at-X-Flex-2027_at:49:1744:0:2", False),
+        ("at-Y-Flex-2027_at:49:1744:0:1", False),
+    ],
+)
+def test_stop_id_matches_other_feed_year(api_stop_id, expected):
+    """Only the year of the feed may differ."""
+    configured = ["at-X-Flex-2026_at:49:1744:0:1"]
+
+    assert stop_id_matches(api_stop_id, configured) is expected
+
+
+def test_feed_year_variants():
+    """Only IDs of feeds with a year get variants, for this and the next year."""
+    assert feed_year_variants(["de-DELFI_de:1:2026", "at-X-2026_at:1"], 2026) == [
+        "at-X-2027_at:1"
+    ]
+    assert feed_year_variants(["at-X-2025_at:1"], 2026) == [
+        "at-X-2026_at:1",
+        "at-X-2027_at:1",
+    ]
