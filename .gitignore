@@ -6,3 +6,14 @@ venv
 .venv
 config/
 !config/configuration.yaml
+
+# Local-only - PersonalOS
+CLAUDE.md
+CLAUDE.local.md
+AGENTS.md
+.claude/
+.agent/
+.agents/
+.mcp.json
+.env
+.env.*
