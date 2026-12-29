@@ -118,7 +118,7 @@ If nothing is found or the service cannot be reached, the dialog shows an error 
 Click the gear icon of the hub under **Settings → Devices & services**, change the selection and submit. The sensors of the other lines keep their entity IDs and history. The same applies when you rename a hub.
 
 - Lines marked **currently no departures** are configured but not running at the moment. Keep them selected if you still need them: once removed, you can only add them again when they run.
-- The sensors of a removed line stay in Home Assistant as no longer provided. You can delete them there.
+- The sensors of a removed line are deleted.
 - At least one line has to stay selected. To stop tracking a stop, delete the hub.
 
 ---
@@ -130,7 +130,7 @@ All sensors of a hub are grouped under one device. Every selected line gets thre
 
 | Sensor | State | Description |
 | --- | --- | --- |
-| `<hub>-<line>-<destination>` | Timestamp | Scheduled time of the next departure. Lists up to 10 departures in the attribute `times` |
+| `<hub>-<line>-<destination>` | Timestamp | Scheduled time of the next departure. Lists up to 10 departures in the attribute `times`, including cancelled ones. For lines that rarely run it can be just one |
 | `<hub>-<line>-<destination>-expected departure` | Timestamp | Expected time of the next departure that is not cancelled. Without real-time data, this is the scheduled time |
 | `<hub>-<line>-<destination>-delay` | Minutes | Delay of the next departure that is not cancelled. `unknown` without real-time data |
 
@@ -151,7 +151,7 @@ The data is refreshed every minute. If the service cannot be reached, the sensor
 | `cancelled` | Whether the departure is cancelled |
 | `head_sign` | Destination shown on the vehicle |
 | `scheduled_track` / `track` | Planned and current track or platform |
-| `alerts` | Service alerts |
+| `alerts` | Whether there are service alerts |
 | `trip_id` | ID of the trip at the data source |
 
 </details>

@@ -51,7 +51,7 @@
                   "lines": "Linien"
               },
               "data_description": {
-                  "lines": "Linien auswählen"
+                  "lines": "Linien auswählen. Die Sensoren abgewählter Linien werden gelöscht."
               }
           }
       },

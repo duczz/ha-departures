@@ -4,6 +4,7 @@ import logging
 import math
 import re
 from datetime import datetime
+from functools import lru_cache
 
 from homeassistant.util import dt as dt_util
 from slugify import slugify
@@ -111,6 +112,15 @@ def unique_stop_ids(stop_ids: list) -> list[str]:
     return list(dict.fromkeys(normalize_stop_id(str(s)) for s in stop_ids))
 
 
+@lru_cache(maxsize=4096)
+def _comparable_stop_id(stop_id: str) -> str:
+    """Return a stop ID as it is compared.
+
+    Cached: every update compares up to 1000 departures with all IDs of the stop.
+    """
+    return without_feed_year(normalize_stop_id(stop_id))
+
+
 def stop_id_matches(stop_id: str, configured_ids: list[str]) -> bool:
     """Check whether a stop ID from the API belongs to one of the configured stops.
 
@@ -119,11 +129,11 @@ def stop_id_matches(stop_id: str, configured_ids: list[str]) -> bool:
     The child check respects the ":" boundary, so "...:91" never matches "...:911".
     The year of the feed is ignored (see ``without_feed_year``).
     """
-    normalized = without_feed_year(normalize_stop_id(stop_id))
+    normalized = _comparable_stop_id(stop_id)
 
     return any(
         normalized == base or normalized.startswith(f"{base}:")
-        for base in (without_feed_year(normalize_stop_id(c)) for c in configured_ids)
+        for base in map(_comparable_stop_id, configured_ids)
     )
 
 
@@ -196,6 +206,16 @@ def vehicle_class(route_type: int | str | None) -> str | None:
         return None
 
 
+def is_same_route_id(route_id: str, configured_route_id: str) -> bool:
+    """Check whether two route IDs are equal, apart from the feed prefix.
+
+    Stored route IDs may lack the feed prefix (e.g. "de-DELFI_").
+    """
+    return route_id == configured_route_id or route_id.endswith(
+        f"_{configured_route_id}"
+    )
+
+
 def route_id_matches(
     route_id: str,
     configured_route_id: str,
@@ -205,8 +225,7 @@ def route_id_matches(
 ) -> bool:
     """Check whether a route ID from the API belongs to a configured line.
 
-    Stored route IDs may lack the feed prefix (e.g. "de-DELFI_"), so the API ID
-    only has to end with the stored one.
+    Stored route IDs may lack the feed prefix (see ``is_same_route_id``).
 
     DELFI route IDs end with the GTFS route type ("..._106"), and the feed
     changes it for existing lines ("..._100" in one feed version, "..._106" in
@@ -232,7 +251,7 @@ def route_id_matches(
     Callers use the changed ID only for lines whose exact route ID is not in
     the data.
     """
-    if route_id.endswith(configured_route_id):
+    if is_same_route_id(route_id, configured_route_id):
         return True
 
     if not route_short_name or route_short_name != configured_short_name:

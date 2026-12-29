@@ -1,9 +1,9 @@
 """Tests for sensors that survive changes of a hub, and for the dialogs."""
 
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
-from aiohttp import ClientError
+from aiohttp import ClientError, ClientResponseError
 from homeassistant.config_entries import SOURCE_USER, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -271,7 +271,7 @@ async def test_setup_offers_only_lines_of_the_stop(hass, api):
     ("response", "error"),
     [
         (ClientError("down"), "connection_failed"),
-        ({"stopTimes": [{**_departure(LINE_A), "mode": "?"}]}, "invalid_api_response"),
+        (ClientResponseError(Mock(), (), status=500), "invalid_api_response"),
         ({"stopTimes": []}, "no_lines_found"),
     ],
 )
@@ -287,6 +287,55 @@ async def test_setup_without_lines_can_be_repeated(hass, api, response, error):
         form["flow_id"], {CONF_STOP_NAME: "Altstadt"}
     )
     assert form["step_id"] == "lines"
+
+
+# ---------------------------------------------------------------------------
+# Removed lines
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("loaded", [True, False])
+async def test_deselected_line_loses_its_sensors(hass, api, loaded):
+    """Only the sensors of the deselected line are deleted, even in an outage."""
+    entry = _entry(hass, _line(LINE_A), _line(LINE_B))
+    orphan = _register_old(hass, entry, f"old-name-{LINE_B}-0-altstadt")
+    await _setup(hass, entry)
+    before = _sensors(hass, entry)
+
+    if not loaded:
+        api.side_effect = ClientError()
+        await hass.config_entries.async_reload(entry.entry_id)
+        assert entry.state is ConfigEntryState.SETUP_RETRY
+
+    await _save_options(hass, entry, LINE_A)
+
+    removed = {k: v for k, v in before.items() if k not in _sensors(hass, entry)}
+    assert set(removed.values()) == {
+        f"{entry.entry_id}-{LINE_B}-0{suffix}" for suffix in SUFFIXES
+    }
+    assert set(orphan.values()) < set(_sensors(hass, entry))
+    assert all(hass.states.get(entity_id) is None for entity_id in removed)
+
+
+async def test_line_selected_again_gets_its_sensors_back(hass, api):
+    """Home Assistant restores the entity ID the user gave the sensor."""
+    api.return_value = {"stopTimes": [_departure(LINE_A), _departure(LINE_B)]}
+    entry = _entry(hass, _line(LINE_A), _line(LINE_B))
+    await _setup(hass, entry)
+    registry = er.async_get(hass)
+    unique_id = f"{entry.entry_id}-{LINE_B}-0"
+    registry.async_update_entity(
+        registry.async_get_entity_id("sensor", DOMAIN, unique_id),
+        new_entity_id="sensor.my_bus",
+        name="My bus",
+    )
+
+    await _save_options(hass, entry, LINE_A)
+    assert registry.async_get("sensor.my_bus") is None
+
+    await _save_options(hass, entry, LINE_A, LINE_B)
+    assert registry.async_get("sensor.my_bus").unique_id == unique_id
+    assert registry.async_get("sensor.my_bus").name == "My bus"
 
 
 # ---------------------------------------------------------------------------

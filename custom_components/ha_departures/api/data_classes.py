@@ -13,9 +13,6 @@ class ApiCommand(StrEnum):
 
     STOPS = "v1/map/stops"
     STOP_TIMES = "v5/stoptimes"
-    ONE_TO_ALL = "v1/one-to-all"
-    TRIP_DETAILS = "v5/trip"
-    REVERSE_GEOCODE = "v1/reverse-geocode"
 
 
 class TransportMode(StrEnum):
@@ -51,6 +48,11 @@ class TransportMode(StrEnum):
     METRO = "METRO"
     UNKNOWN = "unknown"
 
+    @classmethod
+    def _missing_(cls, value: object) -> "TransportMode":
+        """Return UNKNOWN for a mode added to the API later."""
+        return cls.UNKNOWN
+
 
 @dataclass
 class Stop:
@@ -74,40 +76,6 @@ class Stop:
     def __str__(self):
         """Return string representation of Stop object."""
         return self.id
-
-
-@dataclass
-class StopTime:
-    """Data class for a stop time."""
-
-    mode: TransportMode
-    real_time: bool
-    head_sign: str
-    short_name: str
-    route_id: str
-    direction: str
-    arrival_time: str
-    departure_time: str
-    scheduled_arrival_time: str
-    scheduled_departure_time: str
-    cancelled: bool
-
-    @staticmethod
-    def from_dict(data: dict[str, Any]) -> "StopTime":
-        """Create a StopTime object from a dictionary."""
-        return StopTime(
-            mode=TransportMode(data.get("mode", "unknown")),
-            real_time=data.get("realTime", False),
-            head_sign=data.get("headsign", "unknown"),
-            short_name=data.get("routeShortName", "unknown"),
-            route_id=data.get("routeId", "unknown"),
-            direction=data.get("directionId", "unknown"),
-            arrival_time=data.get("place", {}).get("arrival", ""),
-            departure_time=data.get("place", {}).get("departure", ""),
-            scheduled_arrival_time=data.get("place", {}).get("scheduledArrival", ""),
-            scheduled_departure_time=data.get("place", {}).get("scheduledDeparture"),
-            cancelled=data.get("cancelled", False),
-        )
 
 
 @dataclass

@@ -37,8 +37,6 @@ CONF_LOCATION: Final = "location"
 CONF_STOP_NAME: Final = "stop_name"
 CONF_STOP_IDS: Final = "stop_ids"
 CONF_STOP_COORD: Final = "stop_coord"
-CONF_API_URL: Final = "api_url"
-CONF_ENDPOINT: Final = "endpoint"
 CONF_LINES: Final = "lines"
 # Route ID the user confirmed as the new one of a configured line (see repairs.py)
 CONF_API_ROUTE_ID: Final = "api_route_id"

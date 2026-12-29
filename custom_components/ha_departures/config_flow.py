@@ -6,10 +6,12 @@ from typing import Any
 
 import homeassistant.helpers.config_validation as cv
 import voluptuous as vol
-from aiohttp import ClientError, ClientResponseError
+from aiohttp import ClientError, ClientResponseError, ClientSession
 from homeassistant import config_entries
-from homeassistant.const import CONF_LATITUDE, CONF_LONGITUDE
+from homeassistant.const import CONF_LATITUDE, CONF_LONGITUDE, Platform
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
     LocationSelector,
     SelectOptionDict,
@@ -43,6 +45,8 @@ from .helper import (
     bounding_box,
     changed_route_id_matches,
     feed_year_variants,
+    is_same_route_id,
+    line_unique_id,
     stop_id_matches,
     unique_stop_ids,
     vehicle_class,
@@ -191,7 +195,7 @@ def _preselect_lines(
             (
                 _line_value(line)
                 for line in available
-                if line.route_id.endswith(old_line.route_id)
+                if is_same_route_id(line.route_id, old_line.route_id)
                 and line.direction_id == old_line.direction_id
             ),
             None,
@@ -241,7 +245,7 @@ def _lines_without_departures(
         for line in dict.fromkeys(selected)
         if line not in keep.values()
         # a stored route ID may lack the feed prefix
-        and not any(value.endswith(_line_value(line)) for value in defaults)
+        and not any(is_same_route_id(x, _line_value(line)) for x in defaults)
     ]
 
 
@@ -257,8 +261,28 @@ async def _no_departures_text(hass: HomeAssistant) -> str:
     )
 
 
+@callback
+def _remove_sensors(
+    hass: HomeAssistant, entry: config_entries.ConfigEntry, lines: list[Line]
+) -> None:
+    """Remove the sensors of lines the user deselected."""
+    registry = er.async_get(hass)
+
+    for line in lines:
+        key = line_unique_id(entry.entry_id, line.route_id, line.direction_id)
+
+        for suffix in ("", "-expected", "-delay"):
+            if entity_id := registry.async_get_entity_id(
+                Platform.SENSOR, DOMAIN, f"{key}{suffix}"
+            ):
+                registry.async_remove(entity_id)
+
+
 async def _fetch_lines(
-    stop_ids: list[str | Stop], unique: bool = True, label: str = ""
+    stop_ids: list[str | Stop],
+    unique: bool = True,
+    label: str = "",
+    session: ClientSession | None = None,
 ) -> list[Line]:
     """Fetch the lines that depart from the given stops.
 
@@ -276,7 +300,7 @@ async def _fetch_lines(
     error: str | None = None
     covered: set[str] = set()
 
-    api = MotisApi(base_url=REQUEST_API_URL)
+    api = MotisApi(REQUEST_API_URL, session)
 
     configured_ids = unique_stop_ids(stop_ids)
     variants = feed_year_variants(configured_ids, dt_util.now().year)
@@ -361,7 +385,6 @@ class DeparturesFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         self._lines: list[Line] = []
         self._data: dict[str, Any] = {}
         self._options: dict[str, Any] = {}
-        self._api = MotisApi(base_url=REQUEST_API_URL)
 
         _LOGGER.debug(" Start CONFIGURATION flow ".center(60, "="))
         _LOGGER.debug(">> ha-departures version: %s", VERSION)
@@ -388,7 +411,7 @@ class DeparturesFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
 
             try:
                 data = await _send_api_request(
-                    self._api,
+                    MotisApi(REQUEST_API_URL, async_get_clientsession(self.hass)),
                     ApiCommand.STOPS,
                     {
                         "max": f"{box[0][0]},{box[0][1]}",
@@ -471,6 +494,7 @@ class DeparturesFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                     self._selected_stops,
                     unique=True,
                     label=f"Stop '{user_input[CONF_STOP_NAME]}'",
+                    session=async_get_clientsession(self.hass),
                 )
             except ValueError as err:
                 _errors[CONF_STOP_NAME] = str(err)
@@ -664,6 +688,17 @@ class DeparturesOptionsFlowHandler(config_entries.OptionsFlow):
                 _LOGGER.debug("No changes on entry configuration detected")
                 return self.async_abort(reason=CONF_ERROR_NO_CHANGES_OPTIONS)
 
+            # Only lines the user saw and deselected, see _load_lines
+            _remove_sensors(
+                self.hass,
+                self.config_entry,
+                [
+                    line
+                    for value, line in self._lines_kept.items()
+                    if value not in lines_user_choose and line not in lines_new_state
+                ],
+            )
+
             return self.async_create_entry(
                 title="",
                 data={
@@ -707,6 +742,7 @@ class DeparturesOptionsFlowHandler(config_entries.OptionsFlow):
                     f"Hub '{self.config_entry.title}' (stop "
                     f"'{self.config_entry.data.get(CONF_STOP_NAME, '?')}')"
                 ),
+                session=async_get_clientsession(self.hass),
             )
         except ValueError as err:
             self._lines_available = []

@@ -51,7 +51,7 @@
           "lines": "Lignes"
         },
         "data_description": {
-          "lines": "Sélectionner des lignes à surveiller"
+          "lines": "Sélectionner des lignes à surveiller. Les capteurs des lignes désélectionnées sont supprimés."
         }
       }
     },

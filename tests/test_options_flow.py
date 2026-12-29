@@ -35,6 +35,16 @@ STORED_RE3 = _line("de-DELFI_de:beg:RE3:_100")
 API_RE3 = _line("de-DELFI_de:beg:RE3:_106", route_type=106)
 
 
+@pytest.fixture(autouse=True)
+def remove_sensors(monkeypatch):
+    """Replace what needs a real Home Assistant, see test_stable_sensors for that."""
+    remove = Mock()
+    module = "custom_components.ha_departures.config_flow"
+    monkeypatch.setattr(f"{module}._remove_sensors", remove)
+    monkeypatch.setattr(f"{module}.async_get_clientsession", Mock())
+    return remove
+
+
 def test_extract_lines_keeps_route_type():
     """Lines from the API carry the route type, it is not stored."""
     lines = _extract_lines_from_stop_times(
@@ -166,6 +176,8 @@ def _flow(selected, available):
     flow = DeparturesOptionsFlowHandler(entry)
     flow.flow_id = "flow"
     flow.handler = "ha_departures"
+    flow.hass = Mock()
+    flow.hass.config_entries.async_get_known_entry.return_value = Mock(data={})
     flow._lines_available = available
     return flow
 
@@ -196,13 +208,16 @@ async def test_saving_unchanged_changed_line_reports_no_changes():
     assert result["type"] == "abort"
 
 
-async def test_deselecting_changed_line_removes_it():
+async def test_deselecting_changed_line_removes_it(remove_sensors):
     """Deselecting the changed line removes it like any other line."""
     other = _line("de-DELFI_de:beg:RE2:_106", name="RE2", route_type=106)
     flow = _flow([STORED_RE3, other], [API_RE3, other])
     flow._lines_kept = {"de-DELFI_de:beg:RE3:_106---0": STORED_RE3}
 
     result = await flow.async_step_init({CONF_LINES: ["de-DELFI_de:beg:RE2:_106---0"]})
+
+    # the sensors have the stored route ID
+    assert remove_sensors.call_args.args[2] == [STORED_RE3]
 
     assert [x["route_id"] for x in result["data"][CONF_LINES]] == [
         "de-DELFI_de:beg:RE2:_106"
@@ -219,8 +234,6 @@ async def test_open_and_save_keeps_changed_line(monkeypatch):
         "custom_components.ha_departures.config_flow._fetch_lines", fetch
     )
     flow = _flow([STORED_RE3], [STORED_RE3])
-    flow.hass = Mock()
-    flow.hass.config_entries.async_get_known_entry.return_value = Mock(data={})
 
     form = await flow.async_step_init()
     defaults = next(
@@ -285,8 +298,6 @@ async def test_options_show_vehicle_symbol(monkeypatch):
         "custom_components.ha_departures.config_flow._fetch_lines", fetch
     )
     flow = _flow([API_RE3], [API_RE3])
-    flow.hass = Mock()
-    flow.hass.config_entries.async_get_known_entry.return_value = Mock(data={})
 
     form = await flow.async_step_init()
     selector = next(iter(form["data_schema"].schema.values()))
@@ -332,8 +343,6 @@ async def _open_options(monkeypatch, selected, available):
     monkeypatch.setattr(f"{module}._fetch_lines", fetch)
     monkeypatch.setattr(f"{module}.async_get_translations", translations)
     flow = _flow(selected, [])
-    flow.hass = Mock()
-    flow.hass.config_entries.async_get_known_entry.return_value = Mock(data={})
     form = await flow.async_step_init()
     [(key, selector)] = form["data_schema"].schema.items()
     return flow, key.default(), selector.config["options"]
@@ -445,3 +454,32 @@ async def test_fetch_lines_skips_stops_of_an_earlier_response(monkeypatch):
 
     assert asked == ["x_1:1", "x_9"]
     assert {x.route_id for x in lines} == {"x_1:1", "x_1:2", "x_9:1"}
+
+
+async def test_duplicate_of_a_line_keeps_its_sensors(monkeypatch, remove_sensors):
+    """A line stored twice is only shown once, the user did not deselect it."""
+    new = _line("de-DELFI_de:beg:RE2:_106", name="RE2", route_type=106)
+    flow, defaults, _ = await _open_options(
+        monkeypatch, [_line("de:beg:RE3:_106"), API_RE3], [API_RE3, new]
+    )
+
+    await flow.async_step_init({CONF_LINES: [*defaults, f"{new.route_id}---0"]})
+
+    assert remove_sensors.call_args.args[2] == []
+
+
+def test_unknown_mode_does_not_hide_the_other_lines():
+    """A mode the integration does not know yet is shown without a symbol."""
+    lines = _extract_lines_from_stop_times(
+        {
+            "stopTimes": [
+                {"routeId": "x_1", "directionId": "0", "mode": "HYPERLOOP"},
+                {"routeId": "x_2", "directionId": "0", "mode": "BUS"},
+            ]
+        }
+    )
+
+    assert {x.route_id: x.mode for x in lines} == {
+        "x_1": TransportMode.UNKNOWN,
+        "x_2": TransportMode.BUS,
+    }

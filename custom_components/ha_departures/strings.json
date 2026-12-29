@@ -51,7 +51,7 @@
                   "lines": "Routes"
               },
               "data_description": {
-                  "lines": "Select routes to monitor"
+                  "lines": "Select routes to monitor. The sensors of deselected routes are deleted."
               }
           }
       },

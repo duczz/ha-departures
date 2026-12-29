@@ -51,7 +51,7 @@
           "lines": "Linie"
         },
         "data_description": {
-          "lines": "Wybierz linie do monitorowania"
+          "lines": "Wybierz linie do monitorowania. Czujniki odznaczonych linii zostaną usunięte."
         }
       }
     },

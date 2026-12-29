@@ -422,3 +422,18 @@ def test_feed_year_variants():
         "at-X-2026_at:1",
         "at-X-2027_at:1",
     ]
+
+
+@pytest.mark.parametrize(
+    ("route_id", "stored", "expected"),
+    [
+        ("de-DELFI_12_3", "de-DELFI_12_3", True),
+        ("de-DELFI_12_3", "12_3", True),
+        # another line, not a missing prefix
+        ("de-DELFI_112_3", "12_3", False),
+        ("de-DELFI_12_3", "", False),
+    ],
+)
+def test_missing_feed_prefix_ends_at_a_boundary(route_id, stored, expected):
+    """A stored ID without prefix does not match the end of a longer number."""
+    assert route_id_matches(route_id, stored) is expected
