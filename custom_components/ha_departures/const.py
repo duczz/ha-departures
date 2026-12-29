@@ -4,7 +4,7 @@ from typing import Final
 
 NAME: Final = "Public Transport Departures"
 DOMAIN: Final = "ha_departures"
-VERSION: Final = "4.0.1"
+VERSION: Final = "4.1.0"
 
 # Github URLs
 GITHUB_REPO_URL: Final = "https://github.com/duczz/ha-departures"
